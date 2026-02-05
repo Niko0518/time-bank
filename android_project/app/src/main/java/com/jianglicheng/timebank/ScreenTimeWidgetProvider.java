@@ -9,7 +9,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Color;
+
 import android.widget.RemoteViews;
 
 import org.json.JSONArray;
@@ -20,13 +20,14 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * [v7.14.0] 屏幕时间桌面小组件
- * 仅支持经典模式（圆角外观）
+ * [v7.14.0] 屏幕时间桌面小组件 - 2×1 圆角渐变样式
+ * - 尺寸：2×1（与时间余额小组件一致）
+ * - 背景：根据使用比例自动切换渐变色（绿/蓝/橙/红）
+ * - 圆角：20dp（与时间余额小组件一致）
  */
 public class ScreenTimeWidgetProvider extends AppWidgetProvider {
 
     public static final String ACTION_UPDATE = "com.jianglicheng.timebank.SCREEN_TIME_WIDGET_UPDATE";
-    // [v7.14.0] 移除通透模式，仅保留经典模式
     
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
@@ -59,18 +60,17 @@ public class ScreenTimeWidgetProvider extends AppWidgetProvider {
         int percent = limitMinutes > 0 ? (usedMinutes * 100 / limitMinutes) : 0;
         int displayPercent = Math.min(100, percent);
         
-        // [v7.14.0] 仅使用经典模式布局（圆角外观）
+        // [v7.14.0] 2×1 圆角渐变背景样式
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_screen_time_classic);
         
-        // 更新数据
+        // 更新数据 - 新布局：右侧大百分比，左侧时长/限额
         views.setTextViewText(R.id.widget_st_percent, percent + "%");
-        views.setTextViewText(R.id.widget_st_used, formatMinutes(usedMinutes));
-        views.setTextViewText(R.id.widget_st_limit, "/ " + formatMinutes(limitMinutes));
-        views.setProgressBar(R.id.widget_st_progress, 100, displayPercent, false);
+        String usedLimitText = formatTimeShort(usedMinutes) + "/" + formatTimeShort(limitMinutes);
+        views.setTextViewText(R.id.widget_st_used_limit, usedLimitText);
         
-        // [v7.14.0] 根据使用比例设置背景颜色（圆角外观）
-        int bgColor = getBackgroundColor(percent);
-        views.setInt(R.id.widget_st_container, "setBackgroundColor", bgColor);
+        // [v7.14.0] 根据使用比例设置渐变背景
+        int bgDrawable = getBackgroundDrawable(percent);
+        views.setInt(R.id.widget_st_container, "setBackgroundResource", bgDrawable);
         
         // 点击打开应用
         Intent intent = new Intent(context, MainActivity.class);
@@ -137,27 +137,33 @@ public class ScreenTimeWidgetProvider extends AppWidgetProvider {
         return mins > 0 ? hours + "h" + mins + "m" : hours + "小时";
     }
 
-    private static int getBackgroundColor(int percent) {
-        if (percent <= 33) {
-            return Color.parseColor("#27ae60"); // 绿色
-        } else if (percent <= 66) {
-            return Color.parseColor("#3498db"); // 蓝色
-        } else if (percent <= 100) {
-            return Color.parseColor("#f39c12"); // 橙色
+    /**
+     * [v7.14.0] 格式化为简短时间 xhxxm/xh
+     */
+    private static String formatTimeShort(int minutes) {
+        int hours = minutes / 60;
+        int mins = minutes % 60;
+        if (hours > 0 && mins > 0) {
+            return hours + "h" + mins + "m";
+        } else if (hours > 0) {
+            return hours + "h";
         } else {
-            return Color.parseColor("#e74c3c"); // 红色
+            return mins + "m";
         }
     }
 
-    private static int getProgressColor(int percent) {
-        if (percent <= 60) {
-            return Color.parseColor("#22c55e"); // 绿色
-        } else if (percent <= 90) {
-            return Color.parseColor("#eab308"); // 黄色
+    /**
+     * [v7.14.0] 根据使用比例获取对应渐变背景资源
+     */
+    private static int getBackgroundDrawable(int percent) {
+        if (percent <= 33) {
+            return R.drawable.widget_screen_time_green;   // 绿色渐变
+        } else if (percent <= 66) {
+            return R.drawable.widget_screen_time_blue;    // 蓝色渐变
         } else if (percent <= 100) {
-            return Color.parseColor("#f97316"); // 橙色
+            return R.drawable.widget_screen_time_orange;  // 橙色渐变
         } else {
-            return Color.parseColor("#ef4444"); // 红色
+            return R.drawable.widget_screen_time_red;     // 红色渐变
         }
     }
 
