@@ -6098,20 +6098,50 @@ function formatMultiplierValue(value) {
     return num.toFixed(2).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
 }
 
-// [v7.11.1] 保存均衡模式到云端（云端唯一真相）
+// [v7.11.1 / v9.17.10] 保存均衡模式：localStorage 立即持久化 + 云端重试同步
 function saveBalanceModeLocal() {
-    // 异步同步到云端
-    if (isLoggedIn()) {
-        const _ = cloudbase.database().command;
-        DAL.saveProfile({ balanceMode: _.set(balanceMode) }).catch(e => {
-            console.warn('[saveBalanceModeLocal] 云端同步失败:', e.message);
-        });
+    // 1) 立即写 localStorage 兜底（防止云端失败时丢失）
+    try {
+        localStorage.setItem('balanceMode', JSON.stringify(balanceMode));
+    } catch (e) {
+        console.warn('[saveBalanceModeLocal] localStorage 写入失败:', e.message);
     }
+
+    // 2) 已登录则同步云端，失败重试 3 次（间隔 2s/4s/6s）
+    if (!isLoggedIn()) return;
+    const _ = cloudbase.database().command;
+    const trySave = (attempt) => {
+        DAL.saveProfile({ balanceMode: _.set(balanceMode) }).catch(e => {
+            console.warn(`[saveBalanceModeLocal] 云端同步失败 (重试 ${attempt}/3):`, e.message);
+            if (attempt < 3) {
+                setTimeout(() => trySave(attempt + 1), 2000 * attempt);
+            } else {
+                console.error('[saveBalanceModeLocal] 云端同步彻底失败，已存 localStorage 兜底');
+                if (typeof showNotification === 'function') {
+                    showNotification('⚠️ 均衡模式云端同步失败', '已保存本地，下次联网将自动重试', 'error');
+                }
+            }
+        });
+    };
+    trySave(1);
 }
 
-// [v7.11.1] 本地不再加载均衡模式（云端唯一真相）
+// [v9.17.10] 恢复 localStorage 兜底加载（云端无值时使用）
 function loadBalanceModeLocal() {
-    return;
+    try {
+        const saved = localStorage.getItem('balanceMode');
+        if (!saved) return;
+        const parsed = JSON.parse(saved);
+        if (typeof parsed.enabled === 'boolean') {
+            balanceMode = {
+                enabled: parsed.enabled,
+                enabledAt: parsed.enabledAt || null
+            };
+            console.log('[loadBalanceModeLocal] 从 localStorage 恢复:', JSON.stringify(balanceMode));
+        }
+    } catch (e) {
+        console.warn('[loadBalanceModeLocal] localStorage 解析失败:', e.message);
+    }
 }
 
 // [v7.1.7] 通知设置本地存储 key
