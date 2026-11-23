@@ -1,6 +1,8 @@
 package com.jianglicheng.timebank;
 
 import android.app.AppOpsManager;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.Manifest;
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
@@ -24,6 +26,7 @@ import android.provider.Settings;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.widget.Toast;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
 import org.json.JSONArray;
@@ -704,8 +707,13 @@ public class WebAppInterface {
     // 悬浮窗权限检查
     @JavascriptInterface
     public boolean canDrawOverlays() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
-        return Settings.canDrawOverlays(mContext);
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+            return Settings.canDrawOverlays(mContext);
+        } catch (Exception e) {
+            android.util.Log.e("TimeBank", "canDrawOverlays error", e);
+            return false;
+        }
     }
 
     // 跳转到悬浮窗权限设置
@@ -833,14 +841,25 @@ public class WebAppInterface {
         return 0;
     }
 
-    // 通知权限检查 (Android 13+)
+    // 通知权限检查 (Android 13+ 权限 + 通知总开关)
+    // [权限管理调查] 修复「已授予但实际静默」：13+ 用户可在系统设置关闭本应用通知总开关，
+    // 此时 POST_NOTIFICATIONS 仍是 granted，旧实现会显示"已授权"却收不到任何通知。
+    // 现改为：13+ 先判运行时权限，再统一判 areNotificationsEnabled()（总开关）。
     @JavascriptInterface
     public boolean hasPostNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            return ContextCompat.checkSelfPermission(mContext, Manifest.permission.POST_NOTIFICATIONS)
-                    == PackageManager.PERMISSION_GRANTED;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(mContext, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    return false;
+                }
+            }
+            // 总开关（Android 4.4 起可查，minSdk 24 覆盖）
+            return NotificationManagerCompat.from(mContext).areNotificationsEnabled();
+        } catch (Exception e) {
+            android.util.Log.e("TimeBank", "hasPostNotificationPermission error", e);
+            return false;
         }
-        return true;
     }
 
     // 打开应用通知设置
@@ -864,7 +883,7 @@ public class WebAppInterface {
         KeepAliveService.toggleKeepAlive(mContext, enabled);
         android.os.Handler handler = new android.os.Handler(mContext.getMainLooper());
         handler.post(() -> {
-            String msg = enabled ? "✅ 应用保活已启用" : "⚠️ 应用保活已关闭";
+            String msg = enabled ? "✅ 前台通知保活已启用" : "⚠️ 前台通知保活已关闭";
             Toast.makeText(mContext, msg, Toast.LENGTH_SHORT).show();
         });
     }
@@ -897,6 +916,44 @@ public class WebAppInterface {
             mContext.startActivity(intent);
         } catch (Exception e) {
             android.util.Log.e("TimeBank", "openNotificationPolicySettings failed", e);
+            try { openAppDetailsSettings(); } catch (Exception ignored) {}
+        }
+    }
+
+    /**
+     * [权限管理调查] 勿扰豁免渠道自愈：渠道的 setBypassDnd 在建渠道时落定，之后补授权不追溯生效。
+     * 做法：仅当「已获得勿扰访问」且现有渠道 shouldBypassDnd()==false 时，删除并用**同一 ID** 重建，
+     * 避免渠道 ID 反复滚动。已正确豁免时直接 no-op（可安全地在每次刷新权限状态时调用）。
+     */
+    @JavascriptInterface
+    public void ensureAlarmChannelDndBypass() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        try {
+            NotificationManager nm = (NotificationManager) mContext.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null || !nm.isNotificationPolicyAccessGranted()) return;
+            final String channelId = "tb_max_alarm_channel_v2";
+            NotificationChannel existing = nm.getNotificationChannel(channelId);
+            if (existing != null && existing.canBypassDnd()) return; // 已生效，无需重建
+            NotificationChannel channel = new NotificationChannel(channelId,
+                    "Time Bank 强提醒闹钟", NotificationManager.IMPORTANCE_HIGH);
+            channel.enableVibration(true);
+            channel.setVibrationPattern(new long[]{100, 300, 200, 300, 200, 500});
+            android.media.AudioAttributes audioAttributes = new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+            android.net.Uri alarmSound = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM);
+            if (alarmSound == null) {
+                alarmSound = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION);
+            }
+            channel.setSound(alarmSound, audioAttributes);
+            channel.setBypassDnd(true);
+            // 先删后建，同一 ID：让新的 bypassDnd 属性真正落定
+            try { nm.deleteNotificationChannel(channelId); } catch (Exception ignored) {}
+            nm.createNotificationChannel(channel);
+            android.util.Log.d("TimeBank", "[Dnd] alarm channel rebuilt with bypassDnd");
+        } catch (Exception e) {
+            android.util.Log.e("TimeBank", "ensureAlarmChannelDndBypass failed", e);
         }
     }
 
@@ -913,22 +970,35 @@ public class WebAppInterface {
     // 电池优化白名单检查
     @JavascriptInterface
     public boolean isIgnoringBatteryOptimizations() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
-        PowerManager pm = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
-        if (pm == null) return false;
-        return pm.isIgnoringBatteryOptimizations(mContext.getPackageName());
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+            PowerManager pm = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
+            if (pm == null) return false;
+            return pm.isIgnoringBatteryOptimizations(mContext.getPackageName());
+        } catch (Exception e) {
+            android.util.Log.e("TimeBank", "isIgnoringBatteryOptimizations error", e);
+            return false;
+        }
     }
 
     // 请求加入电池优化白名单
     @JavascriptInterface
     public void requestIgnoreBatteryOptimizations() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
-        PowerManager pm = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
-        if (pm != null && pm.isIgnoringBatteryOptimizations(mContext.getPackageName())) return;
-        Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:" + mContext.getPackageName()));
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        mContext.startActivity(intent);
+        try {
+            PowerManager pm = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && pm.isIgnoringBatteryOptimizations(mContext.getPackageName())) return;
+            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + mContext.getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            mContext.startActivity(intent);
+        } catch (Exception e) {
+            // [权限管理调查] 部分厂商 ROM 剥离了该设置页，直接 startActivity 会抛
+            // ActivityNotFoundException → @JavascriptInterface 抛异常会崩掉整个 WebView 进程。
+            // 兜底：回退到应用详情页，让用户手动进「耗电管理」。绝不向 JS 抛异常。
+            android.util.Log.e("TimeBank", "requestIgnoreBatteryOptimizations failed, fallback to app details", e);
+            try { openAppDetailsSettings(); } catch (Exception ignored) {}
+        }
     }
 
     // ========== [v9.36.3] Shizuku 极速授权桥（失败降级普通引导）==========
@@ -1098,15 +1168,37 @@ public class WebAppInterface {
         }
     }
 
+    // [精准闹钟对账] 本应用在 Manifest 声明了 USE_EXACT_ALARM（Android 13+ 安装即授予），
+    // 此时 canScheduleExactAlarms() 恒为 true，但系统设置里没有可操作开关。
+    // 用此方法区分"系统默认允许"与"用户已手动授予"，让设置页能给出不误导的文案。
+    @JavascriptInterface
+    public boolean hasUseExactAlarmPermission() {
+        try {
+            if (Build.VERSION.SDK_INT < 33) return false;
+            return ContextCompat.checkSelfPermission(mContext, "android.permission.USE_EXACT_ALARM")
+                    == PackageManager.PERMISSION_GRANTED;
+        } catch (Exception e) {
+            android.util.Log.e("TimeBank", "hasUseExactAlarmPermission error", e);
+            return false;
+        }
+    }
+
     // [v7.9.3] 检查是否有精确闹钟权限
     @JavascriptInterface
     public boolean canScheduleExactAlarms() {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            android.app.AlarmManager alarmManager = (android.app.AlarmManager) mContext.getSystemService(Context.ALARM_SERVICE);
-            return alarmManager.canScheduleExactAlarms();
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                android.app.AlarmManager alarmManager = (android.app.AlarmManager) mContext.getSystemService(Context.ALARM_SERVICE);
+                if (alarmManager == null) return false;
+                return alarmManager.canScheduleExactAlarms();
+            }
+            // Android 12 以下不需要此权限
+            return true;
+        } catch (Exception e) {
+            // 查不到时返回 false（宁可让用户点一次"去授权"，也不伪装成已授权）
+            android.util.Log.e("TimeBank", "canScheduleExactAlarms error", e);
+            return false;
         }
-        // Android 12 以下不需要此权限
-        return true;
     }
 
     // [v7.9.3] 跳转到闹钟权限设置页
@@ -1411,13 +1503,19 @@ public class WebAppInterface {
     /** 检查是否有使用情况访问权限 */
     @JavascriptInterface
     public boolean hasUsageStatsPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+                return false;
+            }
+            AppOpsManager appOps = (AppOpsManager) mContext.getSystemService(Context.APP_OPS_SERVICE);
+            if (appOps == null) return false;
+            int mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(), mContext.getPackageName());
+            return mode == AppOpsManager.MODE_ALLOWED;
+        } catch (Exception e) {
+            android.util.Log.e("TimeBank", "hasUsageStatsPermission error", e);
             return false;
         }
-        AppOpsManager appOps = (AppOpsManager) mContext.getSystemService(Context.APP_OPS_SERVICE);
-        int mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
-                android.os.Process.myUid(), mContext.getPackageName());
-        return mode == AppOpsManager.MODE_ALLOWED;
     }
 
     /** 跳转到使用情况访问权限设置页 */
@@ -2394,9 +2492,27 @@ public class WebAppInterface {
     public void setBootAutoStartEnabled(boolean enabled) {
         try {
             SharedPreferences prefs = mContext.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE);
-            prefs.edit().putBoolean(KEY_BOOT_AUTO_START_ENABLED, enabled).apply();
+            // [权限管理调查] 用 commit() 而非 apply()：apply 是异步落盘，用户关掉开关后很快重启
+            // 或进程被杀时可能丢失写入，重启后 BootReceiver 又会读到默认值 true → "开关自己变回开"。
+            prefs.edit().putBoolean(KEY_BOOT_AUTO_START_ENABLED, enabled).commit();
+            android.util.Log.d("TimeBank", "[Boot] bootAutoStartEnabled=" + enabled);
         } catch (Exception e) {
             android.util.Log.e("TimeBank", "setBootAutoStartEnabled error", e);
+        }
+    }
+
+    /**
+     * [权限管理调查] 开机自启开关在原生层是否已写入过（区分"用户选择关闭"与"从未写过、读默认 true"）。
+     * 用于前端首次升级时把 localStorage 的旧值迁移进 SharedPreferences（唯一权威源）。
+     */
+    @JavascriptInterface
+    public boolean hasBootAutoStartSetting() {
+        try {
+            SharedPreferences prefs = mContext.getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE);
+            return prefs.contains(KEY_BOOT_AUTO_START_ENABLED);
+        } catch (Exception e) {
+            android.util.Log.e("TimeBank", "hasBootAutoStartSetting error", e);
+            return false;
         }
     }
 
@@ -2413,83 +2529,169 @@ public class WebAppInterface {
         }
     }
 
-    // [v7.20.3-fix] 尝试更精准打开厂商“开机自启/后台管理”页面，失败回退应用详情页
+    // [开机自启品牌适配层] 安卓没有统一的自启动管理 API，只能"品牌候选 + 运行时探测 + 分级兜底"。
+    // 返回："manager"=已打开厂商自启管理页；"details"=候选全部不存在，已打开应用信息页；
+    //       "none"=该 ROM 无自启管控（原生/AOSP 类），不打开任何页面。
+    // 日志：[Boot] openStartupManager: brand=..., component=..., fallback=...
     @JavascriptInterface
-    public boolean openBootAutoStartSettings() {
+    public String openBootAutoStartSettings() {
+        final String manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase();
+        final String brand = Build.BRAND == null ? "" : Build.BRAND.toLowerCase();
+        try {
+            String component = null;
+            // 小米部分版本只认这个 action，先于组件尝试
+            if (isXiaomi(manufacturer, brand)) {
+                Intent miui = new Intent("miui.intent.action.OP_AUTO_START");
+                miui.addCategory(Intent.CATEGORY_DEFAULT);
+                if (startActivityIfResolvable(miui)) {
+                    component = "action:miui.intent.action.OP_AUTO_START";
+                }
+            }
+            if (component == null) {
+                for (ComponentName cn : getStartupManagerCandidates(manufacturer, brand)) {
+                    if (isCompatActivity(cn) && startComponent(cn)) {
+                        component = cn.flattenToShortString();
+                        break;
+                    }
+                }
+            }
+            if (component != null) {
+                logStartupManager(manufacturer, brand, component, "none");
+                return "manager";
+            }
+            if (!getStartupManagerCandidates(manufacturer, brand).isEmpty()) {
+                // 已知品牌但候选全部不存在：回退应用信息页，由前端给出该品牌路径指引
+                openAppDetailsSettings();
+                logStartupManager(manufacturer, brand, "none", "appDetails");
+                return "details";
+            }
+            // 原生 / 无自启管控的 ROM：不打开任何页面，前端显示"系统无需设置"并隐藏按钮
+            logStartupManager(manufacturer, brand, "none", "none(no vendor manager)");
+            return "none";
+        } catch (Exception e) {
+            android.util.Log.e("TimeBank", "[Boot] openStartupManager error: brand=" + manufacturer + "/" + brand, e);
+            openAppDetailsSettings();
+            return "details";
+        }
+    }
+
+    // 该 ROM 是否存在厂商自启管理页（供前端决定是否隐藏「去设置」按钮）
+    @JavascriptInterface
+    public boolean hasVendorStartupManager() {
         try {
             final String manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase();
             final String brand = Build.BRAND == null ? "" : Build.BRAND.toLowerCase();
-
-            // 荣耀 / 华为
-            if (manufacturer.contains("honor") || brand.contains("honor") || manufacturer.contains("huawei") || brand.contains("huawei")) {
-                if (startActivityIfResolvable(new Intent().setComponent(new ComponentName(
-                        "com.huawei.systemmanager",
-                        "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"
-                )))) {
-                    return true;
-                }
-                if (startActivityIfResolvable(new Intent().setComponent(new ComponentName(
-                        "com.huawei.systemmanager",
-                        "com.huawei.systemmanager.optimize.process.ProtectActivity"
-                )))) {
-                    return true;
-                }
+            if (isXiaomi(manufacturer, brand)) {
+                Intent miui = new Intent("miui.intent.action.OP_AUTO_START");
+                miui.addCategory(Intent.CATEGORY_DEFAULT);
+                if (miui.resolveActivity(mContext.getPackageManager()) != null) return true;
             }
-
-            // 小米
-            if (manufacturer.contains("xiaomi") || brand.contains("xiaomi") || brand.contains("redmi")) {
-                Intent miuiIntent = new Intent("miui.intent.action.OP_AUTO_START");
-                miuiIntent.addCategory(Intent.CATEGORY_DEFAULT);
-                if (startActivityIfResolvable(miuiIntent)) {
-                    return true;
-                }
+            for (ComponentName cn : getStartupManagerCandidates(manufacturer, brand)) {
+                if (isCompatActivity(cn)) return true;
             }
-
-            // OPPO / 一加 / realme
-            if (manufacturer.contains("oppo") || manufacturer.contains("oneplus") || manufacturer.contains("realme")
-                    || brand.contains("oppo") || brand.contains("oneplus") || brand.contains("realme")) {
-                if (startActivityIfResolvable(new Intent().setComponent(new ComponentName(
-                        "com.coloros.safecenter",
-                        "com.coloros.safecenter.startupapp.StartupAppListActivity"
-                )))) {
-                    return true;
-                }
-                if (startActivityIfResolvable(new Intent().setComponent(new ComponentName(
-                        "com.oplus.safecenter",
-                        "com.oplus.safecenter.startupapp.StartupAppListActivity"
-                )))) {
-                    return true;
-                }
-            }
-
-            // vivo
-            if (manufacturer.contains("vivo") || brand.contains("vivo") || brand.contains("iqoo")) {
-                if (startActivityIfResolvable(new Intent().setComponent(new ComponentName(
-                        "com.iqoo.secure",
-                        "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"
-                )))) {
-                    return true;
-                }
-            }
-
-            // 三星（尝试电池后台活动）
-            if (manufacturer.contains("samsung") || brand.contains("samsung")) {
-                if (startActivityIfResolvable(new Intent().setComponent(new ComponentName(
-                        "com.samsung.android.lool",
-                        "com.samsung.android.sm.ui.battery.BatteryActivity"
-                )))) {
-                    return true;
-                }
-            }
-
-            // 兜底：应用详情页
-            openAppDetailsSettings();
-            return false;
         } catch (Exception e) {
-            android.util.Log.e("TimeBank", "openBootAutoStartSettings error", e);
-            openAppDetailsSettings();
+            android.util.Log.e("TimeBank", "[Boot] hasVendorStartupManager error", e);
+        }
+        return false;
+    }
+
+    // 一句路径指引（用于 Toast，不占设置页描述行宽度）
+    @JavascriptInterface
+    public String getBootAutoStartGuide() {
+        final String manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase();
+        final String brand = Build.BRAND == null ? "" : Build.BRAND.toLowerCase();
+        if (manufacturer.contains("honor") || brand.contains("honor")
+                || manufacturer.contains("huawei") || brand.contains("huawei")) {
+            return "请在「应用启动管理」中允许";
+        }
+        if (isXiaomi(manufacturer, brand)) return "请在「自启动管理」中允许";
+        if (manufacturer.contains("oppo") || manufacturer.contains("realme") || manufacturer.contains("oneplus")
+                || brand.contains("oppo") || brand.contains("realme") || brand.contains("oneplus")) {
+            return "请在「自启动管理」中允许";
+        }
+        if (manufacturer.contains("vivo") || brand.contains("vivo") || brand.contains("iqoo")) {
+            return "请在「后台启动管理」中允许";
+        }
+        if (manufacturer.contains("samsung") || brand.contains("samsung")) {
+            return "请在「电池」中限制后台";
+        }
+        return "请在系统设置中允许自启动";
+    }
+
+    private boolean isXiaomi(String manufacturer, String brand) {
+        return manufacturer.contains("xiaomi") || brand.contains("xiaomi")
+                || brand.contains("redmi") || brand.contains("poco");
+    }
+
+    // 品牌 → 候选组件表（按优先级；只写能核实存在的组件，不确定的不写）
+    private List<ComponentName> getStartupManagerCandidates(String manufacturer, String brand) {
+        List<ComponentName> list = new ArrayList<>();
+        boolean honor = manufacturer.contains("honor") || brand.contains("honor");
+        boolean huawei = manufacturer.contains("huawei") || brand.contains("huawei");
+        if (honor) {
+            // 荣耀 YLP-W00 实测：页面标题「应用启动管理」，列表含本应用
+            list.add(new ComponentName("com.hihonor.systemmanager",
+                    "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"));
+        }
+        if (honor || huawei) {
+            list.add(new ComponentName("com.huawei.systemmanager",
+                    "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"));
+            list.add(new ComponentName("com.huawei.systemmanager",
+                    "com.huawei.systemmanager.optimize.process.ProtectActivity"));
+        }
+        if (isXiaomi(manufacturer, brand)) {
+            list.add(new ComponentName("com.miui.securitycenter",
+                    "com.miui.permcenter.autostart.AutoStartManagementActivity"));
+        }
+        if (manufacturer.contains("oppo") || manufacturer.contains("realme") || manufacturer.contains("oneplus")
+                || brand.contains("oppo") || brand.contains("realme") || brand.contains("oneplus")) {
+            list.add(new ComponentName("com.coloros.safecenter",
+                    "com.coloros.safecenter.startupapp.StartupAppListActivity"));
+            list.add(new ComponentName("com.oplus.safecenter",
+                    "com.oplus.safecenter.startupapp.StartupAppListActivity"));
+        }
+        if (manufacturer.contains("oneplus") || brand.contains("oneplus")) {
+            list.add(new ComponentName("com.oneplus.security",
+                    "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"));
+        }
+        if (manufacturer.contains("vivo") || brand.contains("vivo") || brand.contains("iqoo")) {
+            list.add(new ComponentName("com.vivo.permissionmanager",
+                    "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"));
+            list.add(new ComponentName("com.iqoo.secure",
+                    "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"));
+        }
+        if (manufacturer.contains("samsung") || brand.contains("samsung")) {
+            list.add(new ComponentName("com.samsung.android.lool",
+                    "com.samsung.android.sm.ui.battery.BatteryActivity"));
+        }
+        return list;
+    }
+
+    // 用 getActivityInfo 先判存在，再启动；不存在/不可导出则不尝试
+    private boolean isCompatActivity(ComponentName cn) {
+        try {
+            mContext.getPackageManager().getActivityInfo(cn, 0);
+            return true;
+        } catch (Exception e) {
             return false;
         }
+    }
+
+    private boolean startComponent(ComponentName cn) {
+        try {
+            Intent intent = new Intent().setComponent(cn);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            mContext.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            android.util.Log.e("TimeBank", "[Boot] startComponent failed: " + cn.flattenToShortString(), e);
+            return false;
+        }
+    }
+
+    private void logStartupManager(String manufacturer, String brand, String component, String fallback) {
+        android.util.Log.d("TimeBank", "[Boot] openStartupManager: brand=" + manufacturer + "/" + brand
+                + ", component=" + component + ", fallback=" + fallback);
     }
 
     private boolean startActivityIfResolvable(Intent intent) {

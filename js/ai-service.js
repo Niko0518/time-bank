@@ -884,7 +884,7 @@ ${JSON.stringify(taskNames)}
                     const label = `${d.getMonth() + 1}/${d.getDate()}`;
                     if (e === 0 && s === 0) { lines.push(`- ${label}：无记录`); continue; }
                     const net = e - s;
-                    lines.push(`- ${label}：+${Math.round(e / 60)}分 / -${Math.round(s / 60)}分 → 净 ${net >= 0 ? '+' : ''}${Math.round(net / 60)}分`);
+                    lines.push(`- ${label}：+${Math.round(e / 60)}分钟 / -${Math.round(s / 60)}分钟 → 净 ${net >= 0 ? '+' : ''}${Math.round(net / 60)}分钟`);
                 }
                 lines.push('');
             }
@@ -2048,7 +2048,7 @@ ${JSON.stringify(taskNames)}
                 const baseMs = occMs !== null ? occMs : _ms(tx);
                 const d = new Date(baseMs);
                 const date = `${d.getMonth() + 1}-${d.getDate()}(${WEEKS[d.getDay()] || ''})`;
-                const time = occMs !== null ? `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : '--:--';
+                const time = occMs !== null ? `${d.getHours()}点${String(d.getMinutes()).padStart(2, '0')}分` : '--:--';
                 const type = tx.type === 'earn' ? '收入' : '支出';
                 const mins = Math.round((tx.amount || 0) / 60);
                 prompt += `${date},${time},${type},${tx.taskName || ''},${mins},${tx.category || '未分类'}\n`;

@@ -1,19 +1,19 @@
 /**
  * ai-brain.js [v9.37.0]
- * AI 认知层：双层画像（稳定层 core / 状态层 state）+ 语言证据 + 本地数据问答 + 主动建议
+ * AI 认知层：双层画像（稳定层 core / 状态层 state）+ 语言证据 + 本地数据问答
  *
  * 设计要点（与 v9.37.0 方案一致）：
  * - 确定性优先：能本地算准的一律不调模型 —— AI_BRAIN.answerLocally() 覆盖 10 类高频问法
  * - 双层画像：core（变化慢，需多次证据）与 state（随时更新，7 天过期）分离，替换"一张死照片"
  * - 语言证据：从用户自己的发言中抽取目标/承诺/偏好/抱怨，作为"看得出你是什么人"的原料
- * - 可解释/可纠正/可沉默：每条结论带依据；支持删除单条与整体重置；主动建议可关、可降频
+ * - 可解释/可纠正：每条结论带依据；支持删除单条与整体重置
  * - 失败即静默：所有能力包在 try/catch 中，任何异常都不影响主流程（对话/任务/记账）
  *
  * 对外入口：window.AI_BRAIN
  *   generate(force)       生成/刷新画像（前端构建输入 → 模型提炼）
  *   promptFragment()      给对话 Prompt 注入的简短片段
  *   answerLocally(text)   本地问答，命中返回字符串，未命中返回 null
- *   onAppOpen()           打开 App 时调用：按需刷新画像 + 主动建议
+ *   onAppOpen()           打开 App 时调用：按需静默刷新画像（不主动弹任何内容）
  *   renderPortraitHtml()  画像页 HTML（供 AI 设置弹窗渲染）
  *   removeItem(path)      删除画像中的单条结论
  *   reset(keepState)      重置画像
@@ -21,7 +21,6 @@
 const AI_BRAIN = {
     VERSION: 2,
     MEM_KEY: 'timebankAIBrainV2',          // 本地缓存（离线可读、秒开）
-    PROACTIVE_KEY: 'timebankAIBrainProactive',
 
     DAY_MS: 86400000,
     HOUR_MS: 3600000,
@@ -58,10 +57,6 @@ const AI_BRAIN = {
         const d = new Date(ts);
         d.setHours(0, 0, 0, 0);
         return d.getTime();
-    },
-    _dayKey(ts) {
-        const d = new Date(ts);
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     },
     _fmtDate(ts) {
         const d = new Date(ts);
@@ -247,7 +242,7 @@ const AI_BRAIN = {
         lines.push('## 二、任务与命名（命名与备注常带人格线索）');
         if (meta.length) {
             meta.slice(0, 18).forEach(t => {
-                lines.push(`- ${t.name}（${t.category}/${t.type}${t.isHabit ? '/习惯' + (t.habitType === 'abstinence' ? '戒除' : '养成') + ' 连胜' + t.streak : ''}${t.targetMin ? ' 目标' + t.targetMin + '分' : ''}${t.note ? ' 备注:' + t.note : ''}）`);
+                lines.push(`- ${t.name}（${t.category}/${t.type}${t.isHabit ? '/习惯' + (t.habitType === 'abstinence' ? '戒除' : '养成') + ' 连胜' + t.streak : ''}${t.targetMin ? ' 目标' + t.targetMin + '分钟' : ''}${t.note ? ' 备注:' + t.note : ''}）`);
             });
         } else {
             lines.push('- 暂无任务');
@@ -282,7 +277,7 @@ const AI_BRAIN = {
                 if (ts < from || ts >= to) return;
                 if (t.type === 'earn') e += t.amount || 0; else s += Math.abs(t.amount || 0);
             });
-            lines.push(`- ${this._fmtDate(from)}：+${Math.round(e / 60)}分 / -${Math.round(s / 60)}分`);
+            lines.push(`- ${this._fmtDate(from)}：+${Math.round(e / 60)}分钟 / -${Math.round(s / 60)}分钟`);
         }
         return lines.join('\n');
     },
@@ -508,7 +503,7 @@ ${inputsText}
                 const from = today - i * this.DAY_MS;
                 const s = this._sumRange(from, from + this.DAY_MS);
                 if (s.n === 0) continue;
-                lines.push(`- ${this._fmtDate(from)}：+${Math.round(s.e / 60)}分 / -${Math.round(s.s / 60)}分（${s.n}笔）`);
+                lines.push(`- ${this._fmtDate(from)}：+${Math.round(s.e / 60)}分钟 / -${Math.round(s.s / 60)}分钟（${s.n}笔）`);
             }
         } else if (type === 'habit') {
             const habits = this._tasks().filter(t => t.isHabit);
@@ -661,8 +656,8 @@ ${inputsText}
                     if (last) {
                         const dur = last.duration || last.totalMinutes || 0;
                         const durText = dur ? (dur > 100 ? `${(dur / 60).toFixed(1)} 小时` : `${Math.round(dur)} 分钟`) : '未知时长';
-                        const startTxt = last.startTime ? new Date(last.startTime).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '';
-                        const endTxt = last.endTime ? new Date(last.endTime).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '';
+                        const startTxt = last.startTime ? formatTimeHM(new Date(last.startTime)) : '';
+                        const endTxt = last.endTime ? formatTimeHM(new Date(last.endTime)) : '';
                         return `最近一次睡眠记录：${startTxt ? startTxt + ' 入睡' : ''}${endTxt ? '，' + endTxt + ' 起床' : ''}，共 ${durText}。`;
                     }
                 }
@@ -699,7 +694,7 @@ ${inputsText}
                 // [v9.38.0] 展示用真实发生时刻；时刻未知则显示 —:—（上方 done 的当日筛选仍用 _ts，属内部逻辑，不改）
                 const hhmm = (typeof formatRecordTimeHM === 'function')
                     ? formatRecordTimeHM(t)
-                    : new Date(t.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+                    : formatTimeHM(new Date(t.timestamp));
                 return `${hhmm} ${t.type === 'earn' ? '获取' : '消费'} ${t.taskName || '未命名'} ${this._dur(t.amount || 0)}`;
             });
             return `今天已记录 ${done.length} 笔：\n` + lines.join('\n');
@@ -707,191 +702,12 @@ ${inputsText}
         return null;
     },
 
-    // ============================================================
-    // L3 主动建议（打开 App 时最多一条）
-    // ============================================================
-    _proactiveCfg() {
-        const def = { level: 'low', lastShownDate: '', shownToday: 0, ignoredStreak: 0, usefulCount: 0 };
-        try {
-            const raw = localStorage.getItem(this.PROACTIVE_KEY);
-            if (raw) return Object.assign(def, JSON.parse(raw));
-        } catch (e) { /* 忽略 */ }
-        return def;
-    },
-    _saveProactiveCfg(cfg) {
-        try { localStorage.setItem(this.PROACTIVE_KEY, JSON.stringify(cfg)); } catch (e) { /* 忽略 */ }
-    },
-    setProactiveLevel(level) {
-        const cfg = this._proactiveCfg();
-        cfg.level = level;
-        if (level !== 'off') cfg.ignoredStreak = 0;
-        this._saveProactiveCfg(cfg);
-    },
-    getProactiveLevel() { return this._proactiveCfg().level || 'low'; },
+    // [主动冒泡已移除] 原先「打开 App 时最多一条主动建议」的配置与触发链已删除，
+    // TimeBot 不再在无人操作时自动弹卡片/气泡；仅响应用户主动发起的对话与分析。
 
-    // 候选洞察：必须有"价值门槛"，否则不说话
-    buildCandidates() {
-        const out = [];
-        const today = this._dayStart(Date.now());
-        const txs = this._txs();
-        const todayStat = this._sumRange(today, today + this.DAY_MS);
-
-        // 1) 破纪录：今日获取超过历史单日最高
-        if (todayStat.e > 0) {
-            const byDay = new Map();
-            txs.forEach(t => {
-                if (t.type !== 'earn') return;
-                const k = this._dayStart(this._ts(t));
-                byDay.set(k, (byDay.get(k) || 0) + (t.amount || 0));
-            });
-            let best = 0, bestDay = 0;
-            byDay.forEach((v, k) => { if (k !== today && v > best) { best = v; bestDay = k; } });
-            if (best > 0 && todayStat.e > best) {
-                out.push({ key: 'record', text: `今天你已经获取 ${this._dur(todayStat.e)}，超过此前最好的一天（${this._fmtDate(bestDay)} ${this._dur(best)}）。`,
-                    evidence: `对比依据：今日 ${this._dur(todayStat.e)} vs 历史最高 ${this._dur(best)}（${this._fmtDate(bestDay)}）` });
-            }
-        }
-
-        // 2) 习惯里程碑（7/30/100 天）
-        this._tasks().filter(t => t.isHabit).forEach(h => {
-            const st = h.habitDetails?.currentStreak || 0;
-            if ([7, 14, 30, 60, 100].includes(st)) {
-                out.push({ key: 'streak', text: `「${h.name}」已经连续 ${st} 天，这是个能站住的节奏。`,
-                    evidence: `依据：习惯「${h.name}」当前连胜 ${st} 天` });
-            }
-        });
-
-        // 3) 失衡：近 3 天连续净透支
-        const last3 = [0, 1, 2].map(i => this._sumRange(today - i * this.DAY_MS, today - i * this.DAY_MS + this.DAY_MS));
-        if (last3.length === 3 && last3.every(s => s.n > 0 && s.e < s.s)) {
-            out.push({ key: 'overspend', text: '最近三天都是净透支，先别急着加新任务，把节奏收一收。',
-                evidence: '依据：' + last3.slice().reverse().map((s, i) => `${this._fmtDate(today - (2 - i) * this.DAY_MS)} 净 ${Math.round((s.e - s.s) / 60)} 分`).join('，') });
-        }
-
-        // 4) 深夜模式：近 3 天有 0-3 点记录
-        const nightDays = new Set();
-        txs.forEach(t => {
-            const ts = this._ts(t);
-            if (ts < today - 3 * this.DAY_MS) return;
-            const h = new Date(ts).getHours();
-            if (h >= 0 && h < 4) nightDays.add(this._dayStart(ts));
-        });
-        if (nightDays.size >= 2) {
-            out.push({ key: 'late', text: `最近 ${nightDays.size} 天都有凌晨记录，作息在往后漂。`,
-                evidence: `依据：近 3 天内 ${nightDays.size} 天的 0-4 点有交易记录` });
-        }
-
-        // 5) 待兑现承诺（画像 state）
-        const p = this._readCache();
-        const pend = p && p.state && Array.isArray(p.state.pendingCommitments) ? p.state.pendingCommitments : [];
-        pend.slice(0, 1).forEach(item => {
-            const t = typeof item === 'string' ? item : item && item.text;
-            if (t) out.push({ key: 'commitment', text: `你之前提过：${t}。现在方便看看进展吗？`,
-                evidence: (item && item.evidence) ? String(item.evidence) : '依据：来自你自己在对话里说过的话' });
-        });
-
-        // 6) 模式打破：近 7 天获取较前 7 天下降 > 40%
-        const cur = this._sumRange(today - 7 * this.DAY_MS, today + this.DAY_MS);
-        const prev = this._sumRange(today - 14 * this.DAY_MS, today - 7 * this.DAY_MS);
-        if (prev.e > 0 && cur.e < prev.e * 0.6) {
-            out.push({ key: 'drop', text: `这周比上周同期少获取了 ${this._dur(prev.e - cur.e)}，是忙，还是节奏断了？`,
-                evidence: `依据：近 7 天 ${this._dur(cur.e)} vs 前 7 天 ${this._dur(prev.e)}` });
-        }
-        return out;
-    },
-
-    async maybeProactive() {
-        try {
-            const cfg = this._proactiveCfg();
-            if (cfg.level === 'off') return null;
-            const todayKey = this._dayKey(Date.now());
-            // [v9.37.2] 四档频率：关 / 低 1 条 / 中 3 条 / 高 5 条（每天）
-            const PROACTIVE_LIMITS = { off: 0, low: 1, mid: 3, high: 5 };
-            const limit = PROACTIVE_LIMITS[cfg.level] || 1;
-            if (cfg.lastShownDate === todayKey && cfg.shownToday >= limit) return null;
-            const candidates = this.buildCandidates();
-            if (!candidates.length) return null;
-            // 每天优先展示不同类型，避免重复同一条
-            const sameDay = cfg.lastShownDate === todayKey;
-            const idx = (sameDay ? (cfg.shownToday || 0) : 0) % candidates.length;
-            const pick = candidates[idx];
-            this.showInsightCard(pick);
-            cfg.shownToday = (sameDay ? (cfg.shownToday || 0) : 0) + 1;
-            cfg.lastShownDate = todayKey;
-            this._saveProactiveCfg(cfg);
-            return pick;
-        } catch (e) {
-            console.warn('[AI_BRAIN] 主动建议失败:', e && e.message);
-            return null;
-        }
-    },
-
-    showInsightCard(insight) {
-        try {
-            if (!insight || !insight.text) return;
-            const old = document.getElementById('tbInsightCard');
-            if (old) old.remove();
-            const card = document.createElement('div');
-            card.id = 'tbInsightCard';
-            card.className = 'tb-insight-card';
-            card.innerHTML =
-                '<div class="tb-insight-title">Time Bot 说</div>' +
-                '<div class="tb-insight-text">' + this._esc(insight.text) + '</div>' +
-                '<div class="tb-insight-evidence" hidden>' + this._esc(insight.evidence || '暂无依据') + '</div>' +
-                '<div class="tb-insight-actions">' +
-                    '<button class="tb-insight-btn" data-act="evidence">看依据</button>' +
-                    '<button class="tb-insight-btn" data-act="useful">有用</button>' +
-                    '<button class="tb-insight-btn" data-act="useless">没用</button>' +
-                    '<button class="tb-insight-btn tb-insight-close" data-act="close">✕</button>' +
-                '</div>';
-            document.body.appendChild(card);
-            requestAnimationFrame(() => card.classList.add('show'));
-
-            const close = () => { card.classList.remove('show'); setTimeout(() => card.remove(), 260); };
-            card.addEventListener('click', (e) => {
-                const btn = e.target.closest('[data-act]');
-                if (!btn) return;
-                const act = btn.dataset.act;
-                if (act === 'evidence') {
-                    const ev = card.querySelector('.tb-insight-evidence');
-                    if (ev) ev.hidden = !ev.hidden;
-                } else if (act === 'useful') {
-                    this._proactiveFeedback(true);
-                    if (typeof showToast === 'function') showToast('已记录：这类建议有用', 2000);
-                    close();
-                } else if (act === 'useless') {
-                    this._proactiveFeedback(false);
-                    if (typeof showToast === 'function') showToast('收到，我会少说这类', 2000);
-                    close();
-                } else {
-                    close();
-                }
-            });
-            // 20 秒无操作自动收起（不打扰）
-            setTimeout(() => { if (document.body.contains(card)) close(); }, 20000);
-        } catch (e) {
-            console.warn('[AI_BRAIN] 建议卡片展示失败:', e && e.message);
-        }
-    },
-
-    _proactiveFeedback(useful) {
-        const cfg = this._proactiveCfg();
-        if (useful) {
-            cfg.usefulCount = (cfg.usefulCount || 0) + 1;
-            cfg.ignoredStreak = 0;
-        } else {
-            cfg.ignoredStreak = (cfg.ignoredStreak || 0) + 1;
-            // 连续 3 次"没用" → 自动降频（可沉默原则）
-            if (cfg.ignoredStreak >= 3 && cfg.level !== 'off') {
-                cfg.level = 'off';
-                if (typeof showToast === 'function') showToast('主动建议已自动关闭，可在 AI 设置里重新打开', 4000);
-            }
-        }
-        this._saveProactiveCfg(cfg);
-    },
 
     // ============================================================
-    // 打开 App：按需刷新画像 + 主动建议
+    // 打开 App：按需刷新画像（静默执行，不弹任何主动气泡/弹窗）
     // ============================================================
     onAppOpen() {
         setTimeout(async () => {
@@ -905,7 +721,6 @@ ${inputsText}
                     // 静默刷新：不弹 toast，失败也不打扰
                     this.generate(true, { toast: false });
                 }
-                await this.maybeProactive();
             } catch (e) {
                 console.warn('[AI_BRAIN] onAppOpen 失败:', e && e.message);
             }

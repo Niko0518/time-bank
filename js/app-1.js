@@ -12,7 +12,7 @@
 // [v9.3.1] 架构重构：悬浮窗定时器状态以原生 Service 为唯一事实来源。修复 30+ 分钟后"任务消失/计时被吞"根因
 // [v9.3.2] Bug 1 修复：stopTask/cancelTask 静默期追踪 + __onFloatingTimerAction 恢复逻辑改为"云端权威源"（修复 v9.3.1 的"任务复活"回归）
 // [v9.3.3 final] 原生层云端同步保活：CloudSyncScheduler（WorkManager 周期任务） + __onNativeCloudDelta + visibilitychange always-reconcile + JS 心跳失败上报
-const APP_VERSION = 'v9.42.1';
+const APP_VERSION = 'v9.43.0';
 
 // [v9.3.3 final] App 启动时间戳（用于"初始化中"状态窗口判定）
 // 注：声明为 const 而非 let，避免被覆盖
@@ -1989,6 +1989,12 @@ async function reconcileCloudAfterWatch(source = 'watch') {
             // [v8.2.16] 仅在增量同步成功后更新时间戳
             lastCloudSyncAt = Date.now();
             localStorage.setItem('tb_lastCloudSyncAt', String(lastCloudSyncAt));
+            // [v9.42.x-sync] 增量路径补拉 tb_profile（修 B）：
+            // 原链路只覆盖 tb_transaction + tb_running，睡眠状态/设置没有任何增量补偿通道，
+            // watch 假健康（已连但收不到事件）时会一直停在旧状态
+            if (typeof pullSleepProfileFromCloud === 'function') {
+                await pullSleepProfileFromCloud(`reconcile-incremental:${source}`);
+            }
             return true;
         } else {
             // 全量同步（首次启动、超过 30 分钟、或云函数不可用时）
@@ -2005,6 +2011,11 @@ async function reconcileCloudAfterWatch(source = 'watch') {
                     // [v9.12.3] loadAll 不再内部 subscribeAll，补偿同步全量后需显式重建 watch
                     if (!watchRegistered.task) {
                         await DAL.subscribeAll();
+                    }
+                    // [v9.42.x-sync] 全量对账后重应用睡眠字段（修 B）：
+                    // DAL.loadAll 只把 profile 存进 DAL.profileData，不会应用 sleepStateShared/sleepSettingsShared
+                    if (typeof reapplySleepFromProfileDoc === 'function' && DAL.profileData) {
+                        reapplySleepFromProfileDoc(DAL.profileData, 'reconcile-full', false);
                     }
                     // [v9.17.2] 修复：全量同步后必须刷新 UI
                     // 根因：DAL.loadAll() 内部会覆盖 runningTasks（4982 行），但不会触发 renderTaskCards
@@ -3935,6 +3946,25 @@ const DAL = {
         console.log('[DAL.saveProfile] ✅ 已提交云函数');
         return this.profileData;
     },
+
+    // [v9.42.x-sync] 字段级合并写 profile（修 E）：目前仅用于 sleepSettingsShared.*
+    // 与 saveProfile 的区别：saveProfile 对对象值做整对象替换，本方法按点路径 update，
+    // 云端不同字段互不覆盖 → 两端同改不同项不再互相回滚
+    // 说明：不做本地乐观合并 —— 本地权威是 sleepSettings（已由 saveSleepSettings 落盘），
+    // profileData 交给 Watch 推送更新，避免把包装体（$set）结构写坏
+    async saveProfileFields(fields) {
+        const currentUid = await this.getCurrentUid();
+        if (!currentUid) throw new Error('未登录');
+        if (!this.profileId) await this.loadProfile();
+        if (!this.profileId) throw new Error('Profile 不存在');
+        if (!fields || typeof fields !== 'object') return this.profileData;
+
+        return callMutation('saveProfileMerge', {
+            _openid: currentUid,
+            profileId: this.profileId,
+            fields
+        });
+    },
     
     // ========== Task 操作 ==========
     taskCache: new Map(), // taskId -> _id (CloudBase doc id)
@@ -5466,6 +5496,21 @@ const DAL = {
                         watchLastEventTime.profile = Date.now();
                         console.log('📡 [DAL] Profile 变更');
                         for (const change of snapshot.docChanges) {
+                            // [v9.42.x-sync] 初始快照也要应用睡眠字段（修 B）：
+                            // 旧实现只认 update → 新建 Watch 时错过当前云端睡眠状态/设置，
+                            // 另一端断连重连后要等到下一次写入才收敛
+                            if (change.dataType === 'init') {
+                                const initDoc = change.doc || {};
+                                const initSleepUpdated = (typeof reapplySleepFromProfileDoc === 'function')
+                                    ? reapplySleepFromProfileDoc(initDoc, 'watch-init', false)
+                                    : false;
+                                if (initSleepUpdated) {
+                                    updateSleepCardVisibility();
+                                    updateSleepSettingsSummary();
+                                    updateSleepCard();
+                                }
+                                continue;
+                            }
                             if (change.dataType === 'update') {
                                 // [v9.37.2] 同步 DAL.profileData：
                                 //   原实现只更新全局 profileData，DAL.profileData 停留在启动快照，
@@ -7340,18 +7385,44 @@ function saveStartupBackgroundSettings() {
 }
 
 function loadStartupBackgroundSettings() {
+    let localSaved = null;
     try {
         const saved = localStorage.getItem(STARTUP_BACKGROUND_SETTINGS_KEY);
         if (saved) {
-            startupBackgroundSettings = { ...startupBackgroundSettings, ...JSON.parse(saved) };
+            localSaved = JSON.parse(saved);
+            startupBackgroundSettings = { ...startupBackgroundSettings, ...localSaved };
         }
     } catch (e) {
         console.error('[loadStartupBackgroundSettings] 本地加载失败:', e);
     }
 
+    // [权限管理调查] 唯一权威源 = SharedPreferences（BootReceiver 在 Java 层只能读它）。
+    // 迁移：原生层从未写过该 key（老版本只存 localStorage）时，把 localStorage 的旧值写进去，
+    // 否则 BootReceiver 恒读默认值 true → 用户关掉的开关重启后又"变回开"。
+    if (window.Android?.hasBootAutoStartSetting && window.Android?.setBootAutoStartEnabled) {
+        try {
+            if (!Android.hasBootAutoStartSetting() && localSaved &&
+                typeof localSaved.bootAutoStartEnabled === 'boolean') {
+                Android.setBootAutoStartEnabled(!!localSaved.bootAutoStartEnabled);
+                console.log('[loadStartupBackgroundSettings] 已把本地旧值迁移到原生层:',
+                    localSaved.bootAutoStartEnabled);
+            }
+        } catch (e) {
+            console.warn('[loadStartupBackgroundSettings] 原生迁移失败:', e.message || e);
+        }
+    }
+
     if (window.Android?.isBootAutoStartEnabled) {
         try {
-            startupBackgroundSettings.bootAutoStartEnabled = !!Android.isBootAutoStartEnabled();
+            // 原生层为准（读不到时返回默认值），并回写 localStorage 消除两源分裂
+            const actual = !!Android.isBootAutoStartEnabled();
+            if (startupBackgroundSettings.bootAutoStartEnabled !== actual) {
+                startupBackgroundSettings.bootAutoStartEnabled = actual;
+                try {
+                    localStorage.setItem(STARTUP_BACKGROUND_SETTINGS_KEY,
+                        JSON.stringify(startupBackgroundSettings));
+                } catch (e) {}
+            }
         } catch (e) {
             console.warn('[loadStartupBackgroundSettings] 原生读取失败:', e.message || e);
         }
@@ -8113,7 +8184,7 @@ function __bootFinishLoadingPage() {
         document.body.classList.add('data-ready');
         document.body.classList.add('spring-entrance');
         setTimeout(() => document.body.classList.remove('spring-entrance'), 1500);
-        // [v9.37.0] 打开 App：按需刷新双层画像 + 最多一条主动建议（内部自带节流与开关，失败静默不打扰）
+        // [主动冒泡已移除] 打开 App：仅按需静默刷新双层画像，不再弹任何主动建议/气泡（失败静默不打扰）
         try { if (window.AI_BRAIN && typeof AI_BRAIN.onAppOpen === 'function') AI_BRAIN.onAppOpen(); } catch (e) { /* 忽略 */ }
         const spring = 'cubic-bezier(0.34, 1.56, 0.64, 1)';
         const settle = (el, delay, dur) => {
@@ -11424,7 +11495,7 @@ function _fillScoreBreakdownModal(bd) {
                 <div class="score-detail-row"><span>活跃天数 (${d.activeDays}/30)</span><span>${d.activeDayRatio.toFixed(3)}</span></div>
                 <div class="score-detail-row"><span>规律性 regularity (CV衍生)</span><span>${d.regularity.toFixed(3)}</span></div>
                 <div class="score-detail-row"><span>时段匹配 time_slot_match</span><span>${d.timeSlotMatch.toFixed(3)}</span></div>
-                <div class="score-detail-sub">σ=2 桶（1小时）高斯叠加，当前 ${pad2(d.currentHour)}:${pad2(d.currentMinute)}</div>
+                <div class="score-detail-sub">σ=2 桶（1小时）高斯叠加，当前 ${pad2(d.currentHour)}点${pad2(d.currentMinute)}分</div>
                 <div class="score-detail-row score-detail-final"><span>W1 = ∜(四个子分量)</span><span>${Math.pow(d.abundance * d.activeDayRatio * d.regularity * d.timeSlotMatch, 0.25).toFixed(3)}</span></div>
             `;
         } else {

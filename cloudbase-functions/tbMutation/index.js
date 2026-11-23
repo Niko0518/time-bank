@@ -46,6 +46,22 @@ const SEMANTIC_TX_FIELDS = [
     'balanceAfter'     // 该笔入账后的余额（秒）
 ];
 
+// [v9.42.x-sync] sleepSettingsShared 字段合并白名单（与 app-sleep.js saveSleepSettings 的 cloudSettings 一致）
+// 新增睡眠设置项时：此处追加 + 客户端 cloudSettings 追加，两边缺一会导致该字段无法跨设备同步。
+const SLEEP_SETTINGS_MERGE_KEYS = new Set([
+    'enabled', 'plannedBedtime', 'plannedWakeTime', 'napPlanStart', 'napPlanEnd',
+    'targetDurationMinutes', 'durationTolerance', 'toleranceReward',
+    'autoDetectWake', 'wakeDetectThreshold',
+    'earlyBedtimeRate', 'lateBedtimeRate', 'earlyWakeRate', 'lateWakeRate', 'durationDeviationRate',
+    'cardMode',
+    'napEnabled', 'napDurationMinutes', 'napMaxDurationMinutes', 'napMinDurationMinutes',
+    'napReward', 'napAlarmEnabled', 'napVibrateEnabled',
+    'nightAlarmMode', 'sleepAlarmEnabled', 'autoSyncSystemAlarm',
+    'earnCategory', 'spendCategory', 'countdownSeconds',
+    'preciseSleepEnabled', 'sleepRewardBasis',
+    'lastUpdated'
+]);
+
 function _pickSemanticFields(tx) {
     const out = {};
     if (!tx || typeof tx !== 'object') return out;
@@ -492,6 +508,48 @@ exports.main = async (event, context) => {
                 await db.collection(TABLES.PROFILE).doc(docId).update(updateData);
 
                 return { code: 0, message: 'Profile 更新成功' };
+            }
+
+            // [v9.42.x-sync] 字段级合并写（修 E）：仅用于 sleepSettingsShared.*
+            // 背景：saveProfile 对每个顶层的对象值做 _.set(value) 整对象替换 → 两端同改不同项时后写覆盖先写。
+            // 本 action 只接受白名单字段的点路径，直接 update({ 'sleepSettingsShared.xxx': v })，
+            // 云端不同字段互不覆盖，客户端再按字段差异下发（见 app-sleep.js saveSleepSettings）。
+            case 'saveProfileMerge': {
+                const fields = data.fields;
+                if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
+                    return { code: 400, message: '缺少 fields' };
+                }
+
+                const profileRes = await db.collection(TABLES.PROFILE)
+                    .where({ _openid: uid })
+                    .limit(1)
+                    .get();
+                if (!profileRes.data || profileRes.data.length === 0) {
+                    return { code: 1003, message: '云端未找到 Profile' };
+                }
+                const docId = profileRes.data[0]._id;
+                // 历史脏数据兼容：若云端字段仍是命令包装体 { $set: {...} }，点路径也要落到 $set 内部，
+                // 否则客户端 __unwrapProfileField 解包时会看不到本次合并的字段
+                const existingShared = profileRes.data[0].sleepSettingsShared;
+                const sharedPrefix = (existingShared && typeof existingShared === 'object'
+                    && existingShared.$set && typeof existingShared.$set === 'object')
+                    ? 'sleepSettingsShared.$set.'
+                    : 'sleepSettingsShared.';
+
+                const updateData = {};
+                for (const [path, value] of Object.entries(fields)) {
+                    const m = /^sleepSettingsShared\.([A-Za-z0-9_]+)$/.exec(path);
+                    if (!m) continue;                       // 白名单：只允许 sleepSettingsShared 下的字段
+                    if (!SLEEP_SETTINGS_MERGE_KEYS.has(m[1])) continue;
+                    if (value !== null && typeof value === 'object') continue;  // 睡眠设置均为标量
+                    updateData[sharedPrefix + m[1]] = value;
+                }
+                if (Object.keys(updateData).length === 0) {
+                    return { code: 0, message: '无字段可合并（已忽略）' };
+                }
+
+                await db.collection(TABLES.PROFILE).doc(docId).update(updateData);
+                return { code: 0, message: 'Profile 字段合并成功', merged: Object.keys(updateData).length };
             }
 
             case 'updateDailyChange': {

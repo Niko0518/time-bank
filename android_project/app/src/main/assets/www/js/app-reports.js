@@ -360,9 +360,10 @@ function _computeFilteredTransactions(period, sortBy = 'desc') {
 }
 
 // [v5.8.0] 格式化时间为 HH:MM
+// [v9.43.1] 时间点统一口径：24 小时制「HH点MM分」（如 21点35分）；时长仍用「小时/分钟」
 function formatTimeHM(date) {
     const d = new Date(date);
-    return d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0');
+    return d.getHours().toString().padStart(2, '0') + '点' + d.getMinutes().toString().padStart(2, '0') + '分';
 }
 
 // [v5.8.0] 从交易描述中提取真实时长（倍率换算前）
@@ -463,9 +464,11 @@ function parseLegacySleepRange(t) {
     if (!t) return null;
     const text = String(t.description || '') + ' ' + String(t.note || '');
     if (!/睡眠|小睡|午睡/.test(text)) return null;                      // 仅限睡眠类，避免误伤普通任务
-    const m = text.match(/(\d{1,2}):(\d{2})\s*[~～\-—－至到]\s*(\d{1,2}):(\d{2})/);
+    // [v9.43.1] 兼容两种时刻写法：旧「02:05~10:17」与新「2点05分~10点17分」
+    const m = text.match(/(\d{1,2})(?::(\d{2})|点(\d{1,2})分?)\s*[~～\-—－至到]\s*(\d{1,2})(?::(\d{2})|点(\d{1,2})分?)/);
     if (!m) return null;
-    const sh = +m[1], sm = +m[2], eh = +m[3], em = +m[4];
+    const sh = +m[1], sm = (m[2] != null) ? +m[2] : (+m[3] || 0);
+    const eh = +m[4], em = (m[5] != null) ? +m[5] : (+m[6] || 0);
     if (sh > 23 || eh > 23 || sm > 59 || em > 59) return null;
     const tsMs = t.timestamp ? new Date(t.timestamp).getTime() : NaN;
     if (!Number.isFinite(tsMs)) return null;
@@ -1284,7 +1287,7 @@ function parseTransactionDescription(transaction) {
         if (!raw || !isTimedTask) return raw;
         const durationSeconds = parseDurationTextToSeconds(raw);
         if (durationSeconds >= 3600) {
-            return formatTimeNoSeconds(durationSeconds).replace(/小时0分$/, '小时');
+            return formatTimeNoSeconds(durationSeconds).replace(/小时0分钟$/, '小时');
         }
         return raw;
     }
@@ -1299,7 +1302,7 @@ function parseTransactionDescription(transaction) {
         if (!txTask || txTask.type !== 'instant_redeem' || typeof txTask.consumeTime !== 'number') {
             return raw;
         }
-        const baseText = formatTimeNoSeconds(txTask.consumeTime).replace(/小时0分$/, '小时');
+        const baseText = formatTimeNoSeconds(txTask.consumeTime).replace(/小时0分钟$/, '小时');
         if (!raw) return baseText;
         return hasDurationText(raw) ? raw : `${baseText} ${raw}`;
     }
@@ -1367,7 +1370,8 @@ function parseTransactionDescription(transaction) {
         }
 
         // 额度内/超出分段：额度内10分×50% + 超出20分×200%
-        const segmented = raw.match(/^(?:额度内|配额内)\s*(\d+)分\s*[×x]\s*50%\s*\+\s*超出(?:额度|配额)?\s*(\d+)分\s*[×x]\s*200%$/);
+        // [v9.43.1] 兼容旧「分」与新「分钟」两种写法
+        const segmented = raw.match(/^(?:额度内|配额内)\s*(\d+)分(?:钟)?\s*[×x]\s*50%\s*\+\s*超出(?:额度|配额)?\s*(\d+)分(?:钟)?\s*[×x]\s*200%$/);
         if (segmented) {
             const within = parseInt(segmented[1], 10);
             const over = parseInt(segmented[2], 10);
@@ -1378,11 +1382,11 @@ function parseTransactionDescription(transaction) {
 
         // [v7.30.5] 修复：支持带分钟数的额度内/超出格式
         // 例如：额度内10分×50%、配额内30分×50%
-        const quotaWithinWithMins = raw.match(/^(?:额度内|配额内)\s*(\d+)分\s*[×x]\s*50%$/);
+        const quotaWithinWithMins = raw.match(/^(?:额度内|配额内)\s*(\d+)分(?:钟)?\s*[×x]\s*50%$/);
         if (quotaWithinWithMins) return coloredPercent(50, type);
 
         // 例如：超出额度20分×200%、超出配额20分×200%、超出20分×200%
-        const quotaOverWithMins = raw.match(/^超出(?:额度|配额)?\s*(\d+)分\s*[×x]\s*200%$/);
+        const quotaOverWithMins = raw.match(/^超出(?:额度|配额)?\s*(\d+)分(?:钟)?\s*[×x]\s*200%$/);
         if (quotaOverWithMins) return coloredPercent(200, type);
 
         if (/^(?:额度内|配额内)\s*50%$/.test(raw)) return coloredPercent(50, type);
@@ -1685,7 +1689,7 @@ function parseTransactionDescription(transaction) {
         }
         if (matched && minutes > 0) {
             // 基础组：时长 + 任务倍率（不着色）+ 惩罚倍率（spend 不利红）
-            const baseItems = [`${minutes}分`];
+            const baseItems = [`${minutes}分钟`];
             if (taskMultiplier !== 1) baseItems.push(`×${taskMultiplier}`);
             baseItems.push(coloredMultiplier(penaltyMultiplier, 'spend'));
             detail = renderFormulaDetail(baseItems, [], balanceMult, transaction.type || 'earn');
@@ -1730,7 +1734,7 @@ function parseTransactionDescription(transaction) {
         if (matched && minutes > 0) {
             // 惩罚倍率着色：返还是 earn 有利用蓝，扣减是 spend 不利用红
             const effectiveType = isReturn ? 'earn' : 'spend';
-            const baseItems = [`${minutes}分`];
+            const baseItems = [`${minutes}分钟`];
             if (taskMultiplier !== 1) baseItems.push(`×${taskMultiplier}`);
             baseItems.push(coloredMultiplier(penaltyMultiplier, effectiveType));
             detail = renderFormulaDetail(baseItems, [], balanceMult, transaction.type || effectiveType);
@@ -2168,8 +2172,8 @@ function showDayDetailLegend() {
             <ul style="margin: 0 0 6px 18px; padding-left: 8px; color: var(--text-color-light); line-height: 1.8;">
                 <li><span class="multiplier-good">×1.1</span> 有利倍率（奖励更高/消耗更低）</li>
                 <li><span class="multiplier-bad">×1.1</span> 不利倍率（奖励更低/消耗更高）</li>
-                <li><span class="bonus-target">+30分</span> 达标奖励加成</li>
-                <li><span class="bonus-habit">+15分</span> 习惯奖励加成</li>
+                <li><span class="bonus-target">+30分钟</span> 达标奖励加成</li>
+                <li><span class="bonus-habit">+15分钟</span> 习惯奖励加成</li>
             </ul>
         </div>
     `);
@@ -2528,7 +2532,7 @@ function renderDayDetailPie(dayTransactions) {
     const centerHTML = `<div class="pie-chart-center">
             <div class="pie-center-title">总时长</div>
             <div class="pie-center-value">${totalHoursPart}小时</div>
-            <div class="pie-center-value">${totalMinutesPart}分</div>
+            <div class="pie-center-value">${totalMinutesPart}分钟</div>
         </div>`;
 
     // 7) 容器（沿用 .pie-chart-container，复用 180px 视觉）
@@ -2846,13 +2850,13 @@ function renderMultiDayFlowContent(container, startDate, endDate) {
             // 0-8点区间：折叠为一行
             const hoursUntil8 = 8 - hourNum;
             const spanHours = Math.min(hoursUntil8, totalHours - h);
-            // 0点显示日期，其他显示00:00
-            const label = hourNum === 0 ? `${hourTime.getMonth()+1}/${hourTime.getDate()}` : '00:00';
+            // 0点显示日期，其他显示00点
+            const label = hourNum === 0 ? `${hourTime.getMonth()+1}/${hourTime.getDate()}` : '00点';
             displayHours.push({ hour: hourNum, span: spanHours, label, time: hourTime, isNewDay: hourNum === 0 });
             h += spanHours;
         } else {
             // 8点及以后：每小时一行
-            const label = hourNum.toString().padStart(2, '0') + ':00';
+            const label = hourNum.toString().padStart(2, '0') + '点';
             displayHours.push({ hour: hourNum, span: 1, label, time: hourTime, isNewDay: false });
             h++;
         }
@@ -6242,7 +6246,7 @@ function showQuotaModeInfoModal() {
     </ul>
     
     <p style="font-size: 0.85rem; color: var(--text-color-light); opacity: 0.8; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color);">
-        提示：开启习惯戒除后，任务卡片会显示当前周期的额度使用情况（如"额度 45/60分"）。
+        提示：开启习惯戒除后，任务卡片会显示当前周期的额度使用情况（如"额度 45/60分钟"）。
     </p>
 </div>
     `);
@@ -6276,7 +6280,7 @@ function showHabitModeInfoModal() {
     
     <p style="margin-bottom: 8px;"><strong>🎁 习惯奖励</strong></p>
     <ul style="margin-bottom: 16px; padding-left: 20px; color: var(--text-color-light);">
-        <li>可设置多档奖励：如达标5次奖200分，达标10次奖500分</li>
+        <li>可设置多档奖励：如达标5次奖200分钟，达标10次奖500分钟</li>
         <li>连续达标连胜：每个周期都完成目标即算连胜</li>
         <li>连胜越长，习惯稳定性越高</li>
     </ul>
@@ -6341,11 +6345,7 @@ function _applyGlassTokens(scale) {
     const root = document.documentElement;
     const isDark = (document.documentElement.getAttribute('data-theme') || document.body.getAttribute('data-theme')) === 'dark';
     const factor = isDark ? GLASS_DARK_ALPHA_FACTOR : 1;
-    // [v9.42.0 重做] 删除液态玻璃专属的材质改写（原 isLiquid / liquidAlpha）：
-    //   旧实现认为「液态玻璃不做模糊」，把 blur 全局钉死 0.5px、alpha 固定为 1，
-    //   与 js/liquid-glass.js 里 `url(#disp) blur(Npx)` 的写法直接矛盾（两处同时存在）。
-    //   现已把折射移到独立图层 .lg-refract（只写 url()），两者不再抢同一合成通道，
-    //   玻璃体回归与其他三态一致的 token 曲线，通透度仍由「通透强度」滑块控制。
+    // [v9.42.1] 通透模式共用的强度引擎：模糊与透明度统一走五层 token，由「通透强度」滑块控制。
     const t = scale / 1.2;
     // [v9.39.0-fix] 无保底的强度因子（0 ~ 1），供「彩色 / 装饰元素」使用：
     //   按钮底、睡眠色条、类目标签、时间流条块、负余额红底等，在 0% 档位应彻底归零，
@@ -6358,14 +6358,17 @@ function _applyGlassTokens(scale) {
             const v = range[0] + (range[1] - range[0]) * t;
             // bgFrom → --g1-bg-from
             const cssName = '--' + layer + '-' + name.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
-            /* [v9.42.0 重做] 液态玻璃不再把 blur 全局钉死成 0.5px。
-               旧写法与 js/liquid-glass.js 的 `url(#disp) blur(Npx)` 直接冲突：
-               CSS 说「不做模糊」，引擎却在同一个 backdrop-filter 里叠 blur，
-               两处互相矛盾，且叠上去的 blur 恰恰会把折射抹平（真机实测）。
-               现在折射已移到独立图层 .lg-refract（只写 url()），
-               玻璃体本身保留一层克制的模糊 —— 只为压住背景细节、保证文字可读，
-               不再与折射抢同一个合成通道。 */
-            root.style.setProperty(cssName, (v * factor * liquidAlpha).toFixed(4));
+            /* [v9.42.0 修复] 恢复「blur 带 px 单位 + alpha 乘主题因子」的原写法。
+               v9.41.2 的「重做」把这一行改成了 `(v * factor * liquidAlpha)`，
+               同时埋下两个缺陷、直接导致「通透强度」滑块失效：
+                 ① `liquidAlpha` 这个变量已被删除、全库无定义 → 每次调用都抛
+                    ReferenceError，循环在第一个 token（g1-bg-from）处就中断，
+                    5 层 token 全部停止更新（卡片/底栏/FAB 的背景·边框·模糊被冻结）；
+                 ② 丢掉 `name === 'blur' ? v + 'px'` 分支 → --g*-blur 被写成无单位
+                    数字（如 18.0000），而 CSS 侧是 `blur(var(--g1-blur))`，
+                    无单位非零长度不合法 → 整条 backdrop-filter 声明被丢弃，模糊全灭。
+               后者必须带单位，且 blur 不参与深色 alpha 因子（与 GLASS_DARK_ALPHA_FACTOR 注释一致）。 */
+            root.style.setProperty(cssName, name === 'blur' ? v.toFixed(1) + 'px' : (v * factor).toFixed(4));
         }
     }
 }
@@ -6376,10 +6379,17 @@ function _applyGlassTokens(scale) {
 (function observeThemeForGlass() {
     if (typeof MutationObserver !== 'function') return;
     const obs = new MutationObserver(() => {
-        _applyGlassTokens((screenTimeSettings.glassStrength || 90) / 100);
+        _applyGlassTokens(getGlassStrengthPercent() / 100);
     });
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 })();
+
+// [v9.42.0 修复] 读取当前档位：0% 是合法档位，不能用 `|| 90` 兜底
+//   （`0 || 90` 会把 0% 变回 90%，表现为「拖到 0% 后切风格/重启又弹回 90%」）。
+function getGlassStrengthPercent() {
+    const v = screenTimeSettings.glassStrength;
+    return (typeof v === 'number' && isFinite(v)) ? v : 90;
+}
 
 // [v9.28.1] 通透强度调节（合并：一个滑块同时控制透明度与模糊度）
 function applyGlassStrength(percent = 100, persist = true) {
@@ -6399,10 +6409,6 @@ function applyGlassStrength(percent = 100, persist = true) {
         // （.task-card 基础样式 + 两处普通 tooltip）；透明度变量已全量迁移到分层 token，
         //  死变量 --glass-strength 已一并删除）
         document.documentElement.style.setProperty('--glass-blur-scale', scale);
-        // [v9.42.0] 液态玻璃真折射强度跟随「通透强度」档位；0% 档自动卸载滤镜回退纯毛玻璃
-        if (typeof LiquidGlass !== 'undefined' && LiquidGlass.isEnabled()) {
-            LiquidGlass.setStrength(scale);
-        }
 if (persist) saveScreenTimeSettings();
 glassStrengthRaf = null;
     });
@@ -6420,10 +6426,6 @@ btn.classList.toggle('active', btn.dataset.style === mode);
 
 // [v7.20.2] 获取当前卡片视觉模式
 function getCurrentCardVisualMode() {
-    // [v9.42.0] 第四态优先判定：body 的 liquid-glass 标记比 cardStyle 更可靠
-    if (document.body.classList.contains('liquid-glass')) {
-return 'liquid';
-    }
     if (screenTimeSettings.cardStyle === 'glass' || document.body.classList.contains('glass-mode')) {
 return 'glass';
     }
@@ -6466,17 +6468,7 @@ message,
 
 // [v6.0.0] 统一卡片样式切换（时间余额卡片 + 屏幕时间卡片 + 任务卡片 + 底部导航栏 + 全局通透模式）
 function setCardStyle(style) {
-    // [v9.42.0] 诊断：确认风格切换是否真的走到「液态玻璃」分支、引擎是否存在
-    try {
-        var _lgMsg = '[LG] setCardStyle(' + style + ') LiquidGlass=' + (typeof LiquidGlass) +
-            (typeof LiquidGlass !== 'undefined' ? ' support=' + LiquidGlass.isSupported() : '');
-        if (window.Android && window.Android.log) window.Android.log(_lgMsg);
-    } catch (e) { }
-    // [v9.42.0] 第四态「液态玻璃」：结构上完全复用「通透」——
-    //   元素 class 仍用 glass（命中全部现有毛玻璃材质规则），
-    //   额外给 body 打 liquid-glass 标记：CSS 据此叠加饱和度提升 / 双瓣边缘高光 / 更深投影，
-    //   js/liquid-glass.js 据此给 [data-liquid-glass]（底栏胶囊、FAB）挂真折射位移滤镜。
-    const elStyle = (style === 'liquid') ? 'glass' : style;
+    const elStyle = style;
     const isGlassLike = (elStyle === 'glass');
     // [v6.0.0] 应用全局通透模式到 body
     if (isGlassLike) {
@@ -6484,7 +6476,6 @@ document.body.classList.add('glass-mode');
     } else {
 document.body.classList.remove('glass-mode');
     }
-    document.body.classList.toggle('liquid-glass', style === 'liquid');
     // [v9.22.S] 仅应用到时间余额卡片（新版金融版）：经典版已删除
     const balanceCardFinance = document.getElementById('balanceCardFinance');
     if (balanceCardFinance) {
@@ -6508,19 +6499,15 @@ card.classList.add(elStyle);
 bottomTabs.classList.remove('classic', 'glass');
 bottomTabs.classList.add(elStyle);
     }
-    // 通透强度控制条显隐（液态玻璃同样需要强度滑块）
+    // 通透强度控制条显隐
     const glassStrengthSetting = document.getElementById('glassStrengthSetting');
     if (glassStrengthSetting) {
 glassStrengthSetting.style.display = isGlassLike ? 'flex' : 'none';
     }
     // [v9.39.0] 删除 #glassAffectList 死引用（index.html 中已无此元素）
-    // 切换到通透 / 液态玻璃时，应用当前强度
+    // 切换到通透时，应用当前强度
     if (isGlassLike) {
-applyGlassStrength(screenTimeSettings.glassStrength || 90, false);
-    }
-    // [v9.42.0 重做] 真折射引擎联动：仅液态玻璃风格启用（其它风格必须卸载，避免空耗合成层）
-    if (typeof LiquidGlass !== 'undefined') {
-        LiquidGlass.setEnabled(style === 'liquid');
+applyGlassStrength(getGlassStrengthPercent(), false);
     }
     // [v7.20.2] 同步开关状态
     syncCardVisualModeSwitcher(getCurrentCardVisualMode());
@@ -6561,11 +6548,7 @@ document.body.classList.remove('flat-style');
 
 // [v7.20.2] 统一三态卡片风格入口：纯色 / 渐变 / 通透
 function setCardVisualMode(mode, triggeredByUser = true) {
-    if (mode === 'liquid') {
-        // [v9.42.0] 第四态：液态玻璃（复用通透材质 + liquid-glass 标记 + 真折射引擎）
-setGradientStyle('gradient');
-setCardStyle('liquid');
-    } else if (mode === 'glass') {
+    if (mode === 'glass') {
 setGradientStyle('gradient');
 setCardStyle('glass');
     } else if (mode === 'flat') {
@@ -6578,7 +6561,7 @@ setGradientStyle('gradient');
     localStorage.setItem('cardVisualMode', mode);
     syncCardVisualModeSwitcher(mode);
 
-    if (mode === 'glass' || mode === 'liquid') {
+    if (mode === 'glass') {
 maybeShowGlassOilThemePrompt(triggeredByUser);
     }
 }
@@ -7045,7 +7028,7 @@ function buildKpiTipPieHtml(dist, opts = {}, pieSize = 150) {
                 <div class="pie-chart-center">
                     <div class="pie-center-title">${escapeHtml(centerTitle)}</div>
                     <div class="pie-center-value">${Math.floor(minutes / 60)}小时</div>
-                    <div class="pie-center-value">${minutes % 60}分</div>
+                    <div class="pie-center-value">${minutes % 60}分钟</div>
                 </div>
             </div>
         </div>`;
@@ -7456,7 +7439,7 @@ function showCategoryDetail(categoryName, typeKey = 'earn', fromPie = false) {
     const totalMinutesPart = totalMinutes % 60;
     const centerLine1 = `总${typeLabel}`;
     const centerLine2 = `${totalHoursPart}小时`;
-    const centerLine3 = `${totalMinutesPart}分`;
+    const centerLine3 = `${totalMinutesPart}分钟`;
 
     const listHtml = slices.map((s, idx) => {
         const percentText = `${s.percent.toFixed(0)}%`;
@@ -7735,7 +7718,7 @@ function renderSinglePie(type, sourceData, view, categoryTaskBreakdown) {
     const totalMinutesPart = totalMinutes % 60;
     const centerLine1 = `总${type === 'earn' ? '获得' : '消费'}`;
     const centerLine2 = `${totalHoursPart}小时`;
-    const centerLine3 = `${totalMinutesPart}分`;
+    const centerLine3 = `${totalMinutesPart}分钟`;
     wrapper.innerHTML = `<div class="pie-chart-container" data-pie-meta="${encodeURIComponent(JSON.stringify({ typeLabel: type === 'earn' ? '获得' : '消费', typeKey: type, totalValue, view, slices }))}"><div class="pie-chart" style="background: ${conicGradient};"></div><div class="pie-slice-labels"></div><div class="pie-chart-center"><div class="pie-center-title">${centerLine1}</div><div class="pie-center-value">${centerLine2}</div><div class="pie-center-value">${centerLine3}</div></div></div>`;
     const labelsContainer = wrapper.querySelector('.pie-slice-labels'); const pieContainer = wrapper.querySelector('.pie-chart-container'); if (!pieContainer || !labelsContainer) return;
     // [v5.4.0] 生成底层 SVG 高亮层（预渲染 base 和 expanded 两套路径）
@@ -9058,12 +9041,13 @@ function scrollInputIntoView(el) {
         noteEl.addEventListener('focus', () => scrollInputIntoView(noteEl));
     });
 })();
-function formatTime(seconds) { if (seconds === null || isNaN(seconds)) return '0秒'; if (seconds < 0) return '-' + formatTime(-seconds); if (seconds === 0) return '0秒'; seconds = Math.round(seconds); const h = Math.floor(seconds / 3600); const m = Math.floor((seconds % 3600) / 60); const s = seconds % 60; const parts = []; if (h > 0) parts.push(`${h}小时`); if (m > 0) parts.push(`${m}分`); if (s > 0 && h === 0) parts.push(`${s}秒`); return parts.length > 0 ? parts.join('') : '0秒'; }
+function formatTime(seconds) { if (seconds === null || isNaN(seconds)) return '0分钟'; if (seconds < 0) return '-' + formatTime(-seconds); if (seconds === 0) return '0分钟'; seconds = Math.round(seconds); const h = Math.floor(seconds / 3600); const m = Math.floor((seconds % 3600) / 60); const s = seconds % 60; const parts = []; if (h > 0) parts.push(`${h}小时`); if (m > 0) parts.push(`${m}分钟`); if (s > 0 && h === 0) parts.push(`${s}秒`); return parts.length > 0 ? parts.join('') : '0分钟'; }
 // [v9.18.0] 迷你卡片计时格式：仅保留一个时间单位
-function formatTimeMini(seconds) { if (seconds === null || isNaN(seconds) || seconds < 0) return '0秒'; seconds = Math.round(seconds); if (seconds < 60) return `${seconds}秒`; if (seconds < 3600) return `${Math.floor(seconds / 60)}分`; return `${Math.floor(seconds / 3600)}时`; }
+function formatTimeMini(seconds) { if (seconds === null || isNaN(seconds) || seconds < 0) return '0秒'; seconds = Math.round(seconds); if (seconds < 60) return `${seconds}秒`; if (seconds < 3600) return `${Math.floor(seconds / 60)}分钟`; return `${Math.floor(seconds / 3600)}小时`; }
 // [v7.13.0] 格式化时间（历史记录详情专用）：超过1小时不显示秒，确保统一体验
-function formatTimeNoSeconds(seconds) { if (seconds === null || isNaN(seconds)) return '0秒'; if (seconds < 0) return '-' + formatTimeNoSeconds(-seconds); if (seconds === 0) return '0秒'; seconds = Math.round(seconds); const h = Math.floor(seconds / 3600); const m = Math.floor((seconds % 3600) / 60); const parts = []; if (h > 0) parts.push(`${h}小时`); if (m > 0 || (h > 0 && m === 0)) parts.push(`${m}分`); else if (h === 0) parts.push(`${seconds % 60}秒`); return parts.length > 0 ? parts.join('') : '0秒'; }
-function formatTimeForPie(seconds) { if (seconds === null || isNaN(seconds)) return '0分'; if (seconds < 0) return '-' + formatTimeForPie(-seconds); const totalMinutes = Math.round(seconds / 60); if (totalMinutes < 1) return '0分'; if (totalMinutes < 60) return `${totalMinutes}分`; const h = Math.floor(totalMinutes / 60); const m = totalMinutes % 60; const parts = []; if (h > 0) parts.push(`${h}小时`); if (m > 0) parts.push(`${m}分`); return parts.join(''); }
+function formatTimeNoSeconds(seconds) { if (seconds === null || isNaN(seconds)) return '0分钟'; if (seconds < 0) return '-' + formatTimeNoSeconds(-seconds); if (seconds === 0) return '0分钟'; seconds = Math.round(seconds); const h = Math.floor(seconds / 3600); const m = Math.floor((seconds % 3600) / 60); const parts = []; if (h > 0) parts.push(`${h}小时`); if (m > 0 || (h > 0 && m === 0)) parts.push(`${m}分钟`); else if (h === 0) parts.push(`${seconds % 60}秒`); return parts.length > 0 ? parts.join('') : '0分钟'; }
+// [v9.43.1] 饼图扇区标签为极窄位：沿用「数值+单位缩写」h/m，避免与「小时」混写
+function formatTimeForPie(seconds) { if (seconds === null || isNaN(seconds)) return '0m'; if (seconds < 0) return '-' + formatTimeForPie(-seconds); const totalMinutes = Math.round(seconds / 60); if (totalMinutes < 1) return '0m'; if (totalMinutes < 60) return `${totalMinutes}m`; const h = Math.floor(totalMinutes / 60); const m = totalMinutes % 60; return `${h}h${m > 0 ? m + 'm' : ''}`; }
 // [v9.39.1] 时间概览专用「紧凑英文单位」格式：中文「xx小时xx分」在窄屏 3 列网格里
 // 一旦多出一位（如 -8小时30分 = 7 个字）就会被 ellipsis 截断，此时改用 12h30m。
 // 例：-8小时30分 → -8h30m；1234小时30分 → 1234h30m；45分 → 45m；30秒 → 30s（不足 1 分钟才带秒）
@@ -9109,7 +9093,7 @@ function fixOverflowKpiTimeCells(container) {
 function formatTimeHoursDecimal(seconds) { if (seconds === null || isNaN(seconds)) return '0.0小时'; const sign = seconds < 0 ? '-' : ''; const absSeconds = Math.abs(seconds); if (absSeconds === 0) return '0.0小时'; const hours = absSeconds / 3600; return `${sign}${hours.toFixed(1)}小时`; }
 // [v7.15.1] 格式化为 x.xh 缩写形式（用于走势分析）
 function formatHoursShort(seconds) { if (seconds === null || isNaN(seconds)) return '0h'; const sign = seconds < 0 ? '-' : ''; const absSeconds = Math.abs(seconds); if (absSeconds === 0) return '0h'; const hours = absSeconds / 3600; return `${sign}${hours.toFixed(1)}h`; }
-function formatDateTime(timestamp) { const d = new Date(timestamp), n = new Date(); const diff = (new Date(n.toDateString()) - new Date(d.toDateString())) / 86400000; if (diff === 0) return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }); if (diff === 1) return '昨天 ' + d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }); if (diff < 7) return `${diff}天前`; return d.toLocaleDateString('zh-CN'); }
+function formatDateTime(timestamp) { const d = new Date(timestamp), n = new Date(); const diff = (new Date(n.toDateString()) - new Date(d.toDateString())) / 86400000; if (diff === 0) return formatTimeHM(d); if (diff === 1) return '昨天 ' + formatTimeHM(d); if (diff < 7) return `${diff}天前`; return d.toLocaleDateString('zh-CN'); }
 
 // [v9.38.0]「时刻未知」可见化：可信发生时刻缺失时，**时间部分显示 —:—**，
 // 不再显示入账占位值（补录历史 12:00 / 日终系统类 23:00 / 利息 23:59:59 —— 那些都是假的）。
@@ -9117,7 +9101,7 @@ function formatDateTime(timestamp) { const d = new Date(timestamp), n = new Date
 function formatRecordTimeHM(t) {
     const ms = getReliableOccurredMs(t);
     if (ms === null) return '—:—';
-    return new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    return formatTimeHM(new Date(ms));
 }
 
 function formatRecordTime(t) {
@@ -9265,6 +9249,27 @@ function toggleSystemNotifications() {
     if (notificationSettings.systemNotifyEnabled && Notification.permission === 'default') requestNotificationPermission(); 
     saveNotificationSettings(); 
 }
+
+// [v9.42.1] 功能设置 · TimeBot 总开关（与外观配置同存 tb_bot_config.enabled，默认开）
+function toggleTimeBotEnabled() {
+    const el = document.getElementById('timeBotEnabledToggle');
+    const on = !!(el && el.checked);
+    if (typeof TimeBot !== 'undefined' && TimeBot.setEnabled) TimeBot.setEnabled(on);
+}
+
+function updateTimeBotToggleUI() {
+    const el = document.getElementById('timeBotEnabledToggle');
+    if (!el) return;
+    let enabled = true;
+    try {
+        const raw = localStorage.getItem('tb_bot_config');
+        if (raw) {
+            const cfg = JSON.parse(raw);
+            if (cfg && cfg.enabled === false) enabled = false;
+        }
+    } catch (e) {}
+    el.checked = enabled;
+}
 function toggleHabitNudge() { 
     notificationSettings.habitNudgeEnabled = document.getElementById('habitNudgeToggle').checked; 
     if (notificationSettings.habitNudgeEnabled && Notification.permission === 'default') requestNotificationPermission(); 
@@ -9292,6 +9297,7 @@ function updateNotificationSettingsUI() {
     const habitNudgeTime = document.getElementById('habitNudgeTime');
     if (habitNudgeTime) habitNudgeTime.value = notificationSettings.habitNudgeTime;
     
+    updateTimeBotToggleUI();
     updatePermissionStatusUI();
 }
 
@@ -9308,6 +9314,17 @@ function toggleBootAutoStart() {
     const toggle = document.getElementById('bootAutoStartToggle');
     startupBackgroundSettings.bootAutoStartEnabled = !!(toggle && toggle.checked);
     saveStartupBackgroundSettings();
+    // [权限管理调查] 写后回读校验：SharedPreferences 为唯一权威源；
+    // 写入失败（或原生层未生效）时显示提示并把开关拨回真实值，避免"显示开、实际关"。
+    if (window.Android?.isBootAutoStartEnabled) {
+        try {
+            const actual = !!Android.isBootAutoStartEnabled();
+            if (actual !== startupBackgroundSettings.bootAutoStartEnabled) {
+                startupBackgroundSettings.bootAutoStartEnabled = actual;
+                showToast('开机自启设置保存失败，已恢复原状态');
+            }
+        } catch (e) {}
+    }
     if (startupBackgroundSettings.bootAutoStartEnabled) {
         requestBootAutoStartAccess();
     }
@@ -9315,10 +9332,28 @@ function toggleBootAutoStart() {
     updatePermissionStatusUI();
 }
 
-// [v9.17.6] 应用保活服务：复用 Android bridge（toggleKeepAliveService）并触发权限页刷新
+// [v9.17.6] 前台通知保活：复用 Android bridge（toggleKeepAliveService）并触发权限页刷新
+// [前台通知保活] 与通知权限共用授权：通知不可用时准入拦截，不开启服务；
+// 跳转复用通知权限的「去授权」入口（requestAppNotificationPermission），不另造一套。
 function toggleKeepAlivePermission() {
     const toggle = document.getElementById('keepAlivePermissionToggle');
     const enabled = !!(toggle && toggle.checked);
+    if (enabled) {
+        // 通知状态取自原生真实查询（与通知权限行同一判定）；桥缺失/异常时不拦截，避免误伤
+        let notifOk = true;
+        try {
+            if (typeof Android !== 'undefined' && typeof Android.hasPostNotificationPermission === 'function') {
+                notifOk = !!Android.hasPostNotificationPermission();
+            }
+        } catch (e) { notifOk = true; }
+        if (!notifOk) {
+            if (toggle) toggle.checked = false;
+            showToast('通知权限未开启，前台通知保活无法生效');
+            requestAppNotificationPermission();
+            setTimeout(updatePermissionStatusUI, 800);
+            return;
+        }
+    }
     if (window.Android && typeof Android.toggleKeepAliveService === 'function') {
         Android.toggleKeepAliveService(enabled);
     } else {
@@ -9344,103 +9379,205 @@ function updatePermissionStatusUI() {
         const pendingList = document.getElementById('permissionPendingList');
         const grantedList = document.getElementById('permissionGrantedList');
         if (!item || !pendingList || !grantedList) return;
+        item.style.display = '';
         const target = granted ? grantedList : pendingList;
         if (item.parentElement !== target) {
             target.appendChild(item);
         }
     };
+    // [权限对账] 查不到/原生方法缺失时，绝不把该项塞进「已授予权限」——留在待办区显示"未知"
+    const markPermissionUnknown = (key) => {
+        const item = section.querySelector(`[data-permission-item][data-permission-key="${key}"]`);
+        if (!item) return;
+        item.style.display = '';
+        const pendingList = document.getElementById('permissionPendingList');
+        if (pendingList && item.parentElement !== pendingList) pendingList.appendChild(item);
+    };
+    // [权限对账] PWA 没有这些 Android 能力，整行隐藏，避免出现无意义的"不适用"
+    const hidePermissionItem = (key) => {
+        const item = section.querySelector(`[data-permission-item][data-permission-key="${key}"]`);
+        if (item) item.style.display = 'none';
+    };
 
     const isAndroid = typeof Android !== 'undefined';
+    const C_POS = 'var(--color-positive)', C_NEG = 'var(--color-spend)', C_MUTED = 'var(--text-color-light)';
+    // [权限对账] 单个检测函数抛异常时只影响本项（显示"未知"），不得中断后续项刷新——
+    // 否则后面的项会保留上一次的旧值，旧值可能就是"已授权"，形成假报。
+    const probe = (fn) => {
+        try { return { ok: !!fn(), known: true }; }
+        catch (e) { console.warn('[permission] 检测异常:', e); return { ok: false, known: false }; }
+    };
 
     if (isAndroid && Android.hasUsageStatsPermission) {
-        const ok = Android.hasUsageStatsPermission();
-        setStatus('usageAccessStatus', ok ? '已授权' : '未授权', ok ? 'var(--color-positive)' : 'var(--color-spend)');
-        setPermissionItemStatus('usage', ok);
+        const r = probe(() => Android.hasUsageStatsPermission());
+        if (r.known) {
+            setStatus('usageAccessStatus', r.ok ? '已授权' : '未授权', r.ok ? C_POS : C_NEG);
+            setPermissionItemStatus('usage', r.ok);
+        } else {
+            setStatus('usageAccessStatus', '未知', C_MUTED);
+            markPermissionUnknown('usage');
+        }
+    } else if (isAndroid) {
+        setStatus('usageAccessStatus', '未知', C_MUTED);
+        markPermissionUnknown('usage');
     } else {
-        setStatus('usageAccessStatus', '不适用', 'var(--text-color-light)');
-        setPermissionItemStatus('usage', true);
+        setStatus('usageAccessStatus', '不适用', C_MUTED);
+        hidePermissionItem('usage');
     }
 
     if (isAndroid && Android.canDrawOverlays) {
-        const ok = Android.canDrawOverlays();
-        setStatus('overlayPermissionStatus', ok ? '已授权' : '未授权', ok ? 'var(--color-positive)' : 'var(--color-spend)');
-        setPermissionItemStatus('overlay', ok);
+        const r = probe(() => Android.canDrawOverlays());
+        if (r.known) {
+            setStatus('overlayPermissionStatus', r.ok ? '已授权' : '未授权', r.ok ? C_POS : C_NEG);
+            setPermissionItemStatus('overlay', r.ok);
+        } else {
+            setStatus('overlayPermissionStatus', '未知', C_MUTED);
+            markPermissionUnknown('overlay');
+        }
+    } else if (isAndroid) {
+        setStatus('overlayPermissionStatus', '未知', C_MUTED);
+        markPermissionUnknown('overlay');
     } else {
-        setStatus('overlayPermissionStatus', '不适用', 'var(--text-color-light)');
-        setPermissionItemStatus('overlay', true);
+        setStatus('overlayPermissionStatus', '不适用', C_MUTED);
+        hidePermissionItem('overlay');
     }
 
     if (isAndroid && Android.hasPostNotificationPermission) {
-        const ok = Android.hasPostNotificationPermission();
-        setStatus('notificationPermissionStatus', ok ? '已授权' : '未授权', ok ? 'var(--color-positive)' : 'var(--color-spend)');
-        setPermissionItemStatus('notification', ok);
+        // [权限管理调查] 原生层已同时检查 13+ 运行时权限与「通知总开关」，
+        // 关掉总开关时这里会显示未启用，避免"已授权却收不到通知"的误导。
+        const r = probe(() => Android.hasPostNotificationPermission());
+        if (r.known) {
+            setStatus('notificationPermissionStatus', r.ok ? '已授权' : '未启用', r.ok ? C_POS : C_NEG);
+            setPermissionItemStatus('notification', r.ok);
+        } else {
+            setStatus('notificationPermissionStatus', '未知', C_MUTED);
+            markPermissionUnknown('notification');
+        }
+    } else if (isAndroid) {
+        // [权限对账] Android 端桥接方法缺失时，绝不退回 JS 的 Notification.permission——
+        // WebView 里该值不等价于系统真实通知开关，会形成第二套判定 → 显示"未知"。
+        setStatus('notificationPermissionStatus', '未知', C_MUTED);
+        markPermissionUnknown('notification');
     } else if ('Notification' in window) {
         const ok = Notification.permission === 'granted';
         const status = Notification.permission === 'default' ? '未询问' : (ok ? '已授权' : '被拒绝');
-        setStatus('notificationPermissionStatus', status, ok ? 'var(--color-positive)' : 'var(--color-spend)');
+        setStatus('notificationPermissionStatus', status, ok ? C_POS : C_NEG);
         setPermissionItemStatus('notification', ok);
     } else {
-        setStatus('notificationPermissionStatus', '不适用', 'var(--text-color-light)');
-        setPermissionItemStatus('notification', true);
+        setStatus('notificationPermissionStatus', '不适用', C_MUTED);
+        hidePermissionItem('notification');
     }
 
     if (isAndroid && Android.canScheduleExactAlarms) {
-        const ok = Android.canScheduleExactAlarms();
-        setStatus('exactAlarmStatus', ok ? '已授权' : '未授权', ok ? 'var(--color-positive)' : 'var(--color-spend)');
-        setPermissionItemStatus('exact-alarm', ok);
+        const r = probe(() => Android.canScheduleExactAlarms());
+        if (r.known) {
+            // [精准闹钟对账] Android 13+ 本应用声明了 USE_EXACT_ALARM（安装即授予），
+            // 系统里没有可操作的开关，但功能确实可用 → 文案不能只说"已授权"，并隐藏无效的"去授权"。
+            const alwaysGranted = (typeof Android.hasUseExactAlarmPermission === 'function')
+                && probe(() => Android.hasUseExactAlarmPermission()).ok;
+            setStatus('exactAlarmStatus',
+                alwaysGranted ? '系统默认允许' : (r.ok ? '已授权' : '未授权'),
+                r.ok ? C_POS : C_NEG);
+            setPermissionItemStatus('exact-alarm', r.ok);
+            const authBtn = document.getElementById('exactAlarmAuthBtn');
+            if (authBtn) {
+                authBtn.style.display = alwaysGranted ? 'none' : '';
+                authBtn.disabled = !!alwaysGranted;
+            }
+        } else {
+            setStatus('exactAlarmStatus', '未知', C_MUTED);
+            markPermissionUnknown('exact-alarm');
+        }
+    } else if (isAndroid) {
+        setStatus('exactAlarmStatus', '未知', C_MUTED);
+        markPermissionUnknown('exact-alarm');
     } else {
-        setStatus('exactAlarmStatus', '不适用', 'var(--text-color-light)');
-        setPermissionItemStatus('exact-alarm', true);
+        setStatus('exactAlarmStatus', '不适用', C_MUTED);
+        hidePermissionItem('exact-alarm');
     }
 
     // [批次5] 勿扰访问权限（闹钟穿透勿扰依赖）
     if (isAndroid && Android.isNotificationPolicyAccessGranted) {
-        const ok = Android.isNotificationPolicyAccessGranted();
-        setStatus('dndAccessStatus', ok ? '已授权' : '未授权', ok ? 'var(--color-positive)' : 'var(--color-spend)');
-        setPermissionItemStatus('dnd', ok);
+        const r = probe(() => Android.isNotificationPolicyAccessGranted());
+        if (r.known) {
+            setStatus('dndAccessStatus', r.ok ? '已授权' : '未授权', r.ok ? C_POS : C_NEG);
+            setPermissionItemStatus('dnd', r.ok);
+            // [权限管理调查] 渠道的 setBypassDnd 在建渠道时落定，补授权不追溯生效 →
+            // 授权状态下让原生层自愈一次（已生效时是 no-op，可安全重复调用）
+            if (r.ok) {
+                try { Android.ensureAlarmChannelDndBypass?.(); } catch (e) {}
+            }
+        } else {
+            setStatus('dndAccessStatus', '未知', C_MUTED);
+            markPermissionUnknown('dnd');
+        }
+    } else if (isAndroid) {
+        setStatus('dndAccessStatus', '未知', C_MUTED);
+        markPermissionUnknown('dnd');
     } else {
-        setStatus('dndAccessStatus', '不适用', 'var(--text-color-light)');
-        setPermissionItemStatus('dnd', true);
+        setStatus('dndAccessStatus', '不适用', C_MUTED);
+        hidePermissionItem('dnd');
     }
 
     if (isAndroid && Android.isIgnoringBatteryOptimizations) {
-        const ok = Android.isIgnoringBatteryOptimizations();
-        setStatus('batteryOptStatus', ok ? '已加入白名单' : '未加入', ok ? 'var(--color-positive)' : 'var(--color-spend)');
-        setPermissionItemStatus('battery', ok);
+        const r = probe(() => Android.isIgnoringBatteryOptimizations());
+        if (r.known) {
+            setStatus('batteryOptStatus', r.ok ? '已加入白名单' : '未加入', r.ok ? C_POS : C_NEG);
+            setPermissionItemStatus('battery', r.ok);
+        } else {
+            setStatus('batteryOptStatus', '未知', C_MUTED);
+            markPermissionUnknown('battery');
+        }
+    } else if (isAndroid) {
+        setStatus('batteryOptStatus', '未知', C_MUTED);
+        markPermissionUnknown('battery');
     } else {
-        setStatus('batteryOptStatus', '不适用', 'var(--text-color-light)');
-        setPermissionItemStatus('battery', true);
+        setStatus('batteryOptStatus', '不适用', C_MUTED);
+        hidePermissionItem('battery');
     }
 
-    // [v7.14.1] 桌面小组件权限检查
+    // [v7.14.1] 桌面小组件：能力检测（桌面是否支持一键添加），不是权限，不参与归类
     if (isAndroid && Android.canAddWidget) {
         const ok = Android.canAddWidget();
         setStatus('widgetPermissionStatus', ok ? '支持' : '不支持', ok ? 'var(--color-positive)' : 'var(--text-color-light)');
-        setPermissionItemStatus('widget', ok);
     } else {
-        setStatus('widgetPermissionStatus', '不支持', 'var(--text-color-light)');
-        setPermissionItemStatus('widget', true);
+        setStatus('widgetPermissionStatus', isAndroid ? '不支持' : '不适用', 'var(--text-color-light)');
     }
 
+    // 开机自启动：本 App 的设置开关，不是系统权限，不参与归类
     if (isAndroid) {
         const enabled = !!startupBackgroundSettings.bootAutoStartEnabled;
-        setStatus('bootAutoStartStatus', enabled ? '已开启' : '未开启', enabled ? 'var(--color-positive)' : 'var(--color-spend)');
-        setPermissionItemStatus('startup-background', enabled);
+        // [品牌适配层] 有厂商自启管理页 → 提示需在系统里再允许一次；无（原生 ROM）→ 无需设置并隐藏按钮
+        const hasMgr = (typeof Android.hasVendorStartupManager === 'function')
+            && probe(() => Android.hasVendorStartupManager()).ok;
+        const bootBtn = document.getElementById('bootAutoStartBtn');
+        if (bootBtn) bootBtn.style.display = hasMgr ? '' : 'none';
+        setStatus('bootAutoStartStatus',
+            enabled ? (hasMgr ? '已开启 · 需在系统允许' : '已开启 · 系统无需设置') : '已关闭',
+            enabled ? 'var(--color-positive)' : 'var(--color-spend)');
     } else {
         setStatus('bootAutoStartStatus', '不适用', 'var(--text-color-light)');
-        setPermissionItemStatus('startup-background', true);
     }
 
-    // [v9.17.6] 应用保活服务：自动检查 Android 原生层状态（无需用户主动触发）
+    // [v9.17.6] 前台通知保活：检查原生服务状态，并与通知权限联动
+    // [权限管理调查] 本行已无 data-permission-key（固定行，不进折叠区），删除两处失效的归类调用
     if (isAndroid && Android.isKeepAliveServiceEnabled) {
         const kaEnabled = !!Android.isKeepAliveServiceEnabled();
-        setStatus('keepAliveStatus', kaEnabled ? '已开启' : '未开启', kaEnabled ? 'var(--color-positive)' : 'var(--color-spend)');
-        setPermissionItemStatus('keep-alive', kaEnabled);
+        // 通知不可用时前台服务名不副实：不静默停服务，但状态必须明确"不生效"
+        let notifOk = true;
+        if (typeof Android.hasPostNotificationPermission === 'function') {
+            const rn = probe(() => Android.hasPostNotificationPermission());
+            notifOk = rn.known ? rn.ok : true;
+        }
+        let kaText, kaColor;
+        if (kaEnabled && !notifOk) { kaText = '通知关·不生效'; kaColor = 'var(--color-warning)'; }
+        else if (kaEnabled) { kaText = '已开启'; kaColor = 'var(--color-positive)'; }
+        else { kaText = '未开启'; kaColor = 'var(--color-spend)'; }
+        setStatus('keepAliveStatus', kaText, kaColor);
         const kaToggle = document.getElementById('keepAlivePermissionToggle');
         if (kaToggle) kaToggle.checked = kaEnabled;
     } else {
         setStatus('keepAliveStatus', '不适用', 'var(--text-color-light)');
-        setPermissionItemStatus('keep-alive', true);
     }
 
     const grantedSection = document.getElementById('permissionGrantedSection');
@@ -9534,14 +9671,20 @@ function tryShizukuFastGrant(opName, checkFn) {
 }
 
 function requestBootAutoStartAccess() {
-    const startupItem = document.querySelector('[data-permission-item][data-permission-key="startup-background"]');
+    // [权限对账] 该行已改为固定行（不再带 data-permission-item），选择器只按 key 定位
+    const startupItem = document.querySelector('[data-permission-key="startup-background"]');
     if (startupItem) {
         startupItem.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     if (window.Android?.openBootAutoStartSettings) {
-        const opened = Android.openBootAutoStartSettings();
-        if (opened === false && window.Android?.openAppDetailsSettings) {
-            Android.openAppDetailsSettings();
+        const r = Android.openBootAutoStartSettings(); // "manager" | "details" | "none"
+        if (r === 'none') {
+            showToast('当前系统无自启动管控，无需设置');
+        } else {
+            // Java 侧已在 details 分支打开应用信息页，这里只给该品牌的路径指引
+            const guide = (typeof Android.getBootAutoStartGuide === 'function')
+                ? Android.getBootAutoStartGuide() : '请在系统设置中允许自启动';
+            showToast(guide);
         }
         setTimeout(updatePermissionStatusUI, 1200);
         return;
@@ -9914,6 +10057,18 @@ let sleepState = {
     missedPenaltyDates: [],        // [v7.5.3] 已废弃，保留兼容
     lastPenaltyCheckDate: null,    // [v7.7.0] 上次检查未操作惩罚的日期
     lastUpdated: 0,                // [v7.9.7] 状态更新时间戳，用于云端同步冲突解决
+    // [v9.42.x-sync] 跨设备状态收敛字段（旧数据缺失时按兼容规则处理）
+    sessionId: null,               // 本次睡眠会话唯一ID（结算幂等键）
+    stateRev: 0,                   // 状态修订号：替代设备本地时钟做先后判定（D）
+    lastSettledSessionId: null,    // 最近一次已结算会话（写云端，供其他端跳过重复结算）
+    lastSettledAt: 0,              // 最近结算时间（毫秒）
+    lastSettledStartTime: 0,       // 最近结算会话的入睡时刻（跨会话近似判重）
+    pendingSleep: null,            // 倒计时中的"计划入睡"（跨设备可见 + 可被其他在线端做状态接管，F）
+    // [v9.42.x-sync] 本机是否为"非发起端"：true = 该睡眠是其他设备的会话，本机只做状态接管。
+    // 仅本地使用、不上传云端；非发起端接管期间的睡眠相关提示音一律静音（系统闹钟另由原生层兜底拦截）。
+    remoteAdopted: false,
+    // [v9.42.x-sync] 会话发起者 clientId（写云端、接管端透传），用于判定本机是否该发声
+    initiatorClientId: null,
     // [v7.7.0] 已废弃字段（保留以兼容旧状态加载）
     isNapping: false,
     napStartTime: null,
@@ -9965,14 +10120,6 @@ function showAIAssistantSettings() {
         ? (settings.lastSyncAt ? '✅ 已记住你的习惯 · 上次同步 ' + formatAIReportDate(settings.lastSyncAt) : '✅ 已记住你的习惯')
         : '⚠️ 还没有记忆，初始化后 AI 才能懂你';
 
-    // [v9.37.2] 主动建议：四档滑块（关闭 / 低 / 中 / 高）
-    let curLevel = 'low';
-    try {
-        curLevel = (window.AI_BRAIN && AI_BRAIN.getProactiveLevel) ? AI_BRAIN.getProactiveLevel() : 'low';
-    } catch (e) { /* 忽略 */ }
-    if (['off', 'low', 'mid', 'high'].indexOf(curLevel) < 0) curLevel = 'low';
-    const LEVEL_NOTE = { off: '已关闭', low: '每天最多 1 条', mid: '每天最多 3 条', high: '每天最多 5 条' };
-
     const modal = document.createElement('div');
     modal.className = 'modal show';
     modal.style.zIndex = '10001';
@@ -10019,28 +10166,13 @@ function showAIAssistantSettings() {
                         ? '“重新认识我”会重新分析全部数据并更新画像，约 1-3 分钟。'
                         : '初始化会分析你的全部数据并长期记住你的习惯，约 1-3 分钟。'}</div>
                 </div>
-
-                <div class="ai-settings-section">
-                    <div class="ai-settings-head">
-                        <span class="ai-settings-section-title">主动建议</span>
-                        <span class="ai-settings-head-note" id="aiProactiveNote"></span>
-                    </div>
-                    <div class="ai-segmented" id="aiProactiveSlider" data-level="${curLevel}">
-                        <span class="ai-segmented-thumb"></span>
-                        <span class="ai-segmented-item" data-level="off">关闭</span>
-                        <span class="ai-segmented-item" data-level="low">低</span>
-                        <span class="ai-segmented-item" data-level="mid">中</span>
-                        <span class="ai-segmented-item" data-level="high">高</span>
-                    </div>
-                    <div class="ai-memory-hint">只在打开 App 时出现，且必须有数据依据；连续 3 次“没用”自动关闭。</div>
-                </div>
             </div>
         </div>
     `;
     document.body.appendChild(modal);
     modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
 
-    // [v9.37.1] 模型选择只绑定模型行（旧版全局选 .ai-model-chip 会连带命中「主动建议」胶囊）
+    // [v9.37.1] 模型选择只绑定模型行
     document.querySelectorAll('#aiModelCards .ai-model-row').forEach(row => {
         row.onclick = () => {
             document.querySelectorAll('#aiModelCards .ai-model-row').forEach(r => r.classList.remove('selected'));
@@ -10050,29 +10182,6 @@ function showAIAssistantSettings() {
             showToast(`已切换到 ${opt ? opt.name : row.dataset.value}`);
         };
     });
-
-    // [v9.37.2] 主动建议四档滑块：点档位 → 滑块平移 + 右上角说明同步 + 落本地配置
-    try {
-        const slider = document.getElementById('aiProactiveSlider');
-        const note = document.getElementById('aiProactiveNote');
-        const syncNote = (lv) => { if (note) note.textContent = LEVEL_NOTE[lv] || ''; };
-        syncNote(curLevel);
-        if (slider) {
-            const items = Array.prototype.slice.call(slider.querySelectorAll('.ai-segmented-item'));
-            items.forEach(item => {
-                item.classList.toggle('active', item.dataset.level === curLevel);
-                item.onclick = () => {
-                    const lv = item.dataset.level;
-                    if (!lv) return;
-                    slider.dataset.level = lv;
-                    items.forEach(i => i.classList.toggle('active', i === item));
-                    if (window.AI_BRAIN && AI_BRAIN.setProactiveLevel) AI_BRAIN.setProactiveLevel(lv);
-                    syncNote(lv);
-                    showToast(lv === 'off' ? '已关闭主动建议' : '主动建议频率：' + (LEVEL_NOTE[lv] || ''));
-                };
-            });
-        }
-    } catch (e) { /* 忽略 */ }
 }
 
 /**

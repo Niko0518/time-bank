@@ -73,66 +73,128 @@ function saveSleepSettings() {
     
     // [v7.32.0] 同步到云端 Profile，按设备ID区分配置
     // 结构: deviceSleepSettings: { deviceId1: {...}, deviceId2: {...} }
+    // [v9.42.x-sync] 修 E：sleepSettingsShared 改为「字段级合并」
+    //   旧实现每次整对象 LWW，两端同改不同项时后写覆盖先写；
+    //   现改为：写入时只下发相对基线的差异字段（点路径 update），读取时由 applySleepSettingsFromCloud 合并。
     if (isLoggedIn() && DAL.profileId && currentDeviceId) {
-        const cloudSettings = {
-            enabled: sleepSettings.enabled,
-            plannedBedtime: sleepSettings.plannedBedtime,
-            plannedWakeTime: sleepSettings.plannedWakeTime,
-            napPlanStart: sleepSettings.napPlanStart || '12:00',   // [v9.36.5] 小睡计划时段跨设备同步
-            napPlanEnd: sleepSettings.napPlanEnd || '14:00',       // [v9.36.5] 小睡计划时段跨设备同步
-            targetDurationMinutes: sleepSettings.targetDurationMinutes,
-            durationTolerance: sleepSettings.durationTolerance,
-            toleranceReward: sleepSettings.toleranceReward,
-            autoDetectWake: sleepSettings.autoDetectWake,
-            wakeDetectThreshold: sleepSettings.wakeDetectThreshold,
-            earlyBedtimeRate: sleepSettings.earlyBedtimeRate,
-            lateBedtimeRate: sleepSettings.lateBedtimeRate,
-            earlyWakeRate: sleepSettings.earlyWakeRate,
-            lateWakeRate: sleepSettings.lateWakeRate,
-            durationDeviationRate: sleepSettings.durationDeviationRate,
-            cardMode: sleepSettings.cardMode,
-            napEnabled: sleepSettings.napEnabled,
-            napDurationMinutes: sleepSettings.napDurationMinutes,
-            napMaxDurationMinutes: sleepSettings.napMaxDurationMinutes,
-            napMinDurationMinutes: sleepSettings.napMinDurationMinutes,
-            napReward: sleepSettings.napReward,
-            napAlarmEnabled: sleepSettings.napAlarmEnabled,
-            napVibrateEnabled: sleepSettings.napVibrateEnabled,
-            nightAlarmMode: sleepSettings.nightAlarmMode,
-            sleepAlarmEnabled: sleepSettings.sleepAlarmEnabled,
-            autoSyncSystemAlarm: sleepSettings.autoSyncSystemAlarm,
-            earnCategory: sleepSettings.earnCategory,
-            spendCategory: sleepSettings.spendCategory,
-            countdownSeconds: sleepSettings.countdownSeconds,
-            preciseSleepEnabled: sleepSettings.preciseSleepEnabled === true,   // [v9.41.0] 实际睡眠数据总开关（跨设备同步）
-            sleepRewardBasis: (sleepSettings.sleepRewardBasis === 'actual') ? 'actual' : 'record',   // [v9.41.0] 睡眠奖励依据（跨设备同步）
-            lastUpdated: sleepSettings.lastUpdated
-        };
-        
+        const cloudSettings = __buildSleepCloudSettingsSnapshot();
         console.log('[saveSleepSettings] 准备保存到云端:', cloudSettings);
 
-        // [v9.8.0] 双写：deviceSleepSettings.${currentDeviceId}（向后兼容老版本）+ sleepSettingsShared（v9.8.0 跨设备权威，与任务系统一致）
+        // [v9.8.0] 双写：deviceSleepSettings.${currentDeviceId}（向后兼容老版本）+ sleepSettingsShared（v9.42 字段合并）
         const updateKey = `deviceSleepSettings.${currentDeviceId}`;
-        // [v9.11.0] 5s 退避 → [v9.37.2] 合并尾写（窗口内不丢写）
-        // [v9.37.2] 去掉 _.set()：云函数 saveProfile 已负责包一层，客户端再包会存成命令包装体
+        // [v9.42.x-sync] 记录"本地待发送快照"：在写入落地前，Watch 回推的旧值不得覆盖本地未发送的修改
+        sleepSettingsPendingSnapshot = __buildSleepCloudSettingsSnapshot();
         __sleepCloudWrite('sleepSettings', 5000, () => {
-            DAL.saveProfile({ [updateKey]: cloudSettings, sleepSettingsShared: cloudSettings })
-                .then(() => console.log('[saveSleepSettings] 云端双写成功'))
+            // 差异必须在真正发出时计算：合并尾写窗口内用户可能又改了别的项
+            const snapshot = __buildSleepCloudSettingsSnapshot();
+            const changedKeys = Object.keys(__diffSleepSettingsForCloud(snapshot));
+            if (changedKeys.length === 0) {
+                sleepSettingsPendingSnapshot = null;   // 无待发送内容，解除读取侧保护
+                console.log('[saveSleepSettings] 无字段变更，跳过云端写入');
+                return;
+            }
+            const fields = {};
+            for (const k of changedKeys) fields[`sleepSettingsShared.${k}`] = snapshot[k];
+            fields['sleepSettingsShared.lastUpdated'] = sleepSettings.lastUpdated;
+
+            const sharedPromise = (typeof DAL.saveProfileFields === 'function')
+                ? DAL.saveProfileFields(fields)
+                : DAL.saveProfile({ sleepSettingsShared: snapshot });   // 兜底：老构建仍可整体写
+            sharedPromise
+                .then(() => {
+                    sleepSettingsCloudBaseline = snapshot;
+                    if (sleepSettingsPendingSnapshot === snapshot) sleepSettingsPendingSnapshot = null;
+                    console.log('[saveSleepSettings] 云端字段合并成功:', changedKeys.join(','));
+                })
                 .catch(e => {
                     console.error('[saveSleepSettings] 云端同步失败:', e.message, e);
+                    if (sleepSettingsPendingSnapshot === snapshot) sleepSettingsPendingSnapshot = null;
                     // 失败后清除退避标记，下次可立即重试（latest-wins 不依赖历史版本）
                     __sleepCloudWriteFailed('sleepSettings');
+                    // 云函数未部署/不支持 saveProfileMerge 时回退整对象写（保持旧行为，设置不至于完全不同步）
+                    DAL.saveProfile({ sleepSettingsShared: snapshot })
+                        .then(() => { sleepSettingsCloudBaseline = snapshot; })
+                        .catch(() => { /* 队列已负责重试 */ });
                 });
+
+            // legacy 通道：per-device 整对象（老版本客户端回退读取，保持原行为）
+            DAL.saveProfile({ [updateKey]: snapshot })
+                .catch(e => console.warn('[saveSleepSettings] per-device 同步失败（不影响 shared）:', e.message));
         });
     } else {
         console.warn('[saveSleepSettings] 云端同步跳过 - 条件不满足');
     }
 }
 
+// [v9.42.x-sync] 睡眠设置字段级同步基线（修 E）
+// 基线 = 最近一次确知已在云端的字段快照：
+//   - 写入成功后更新为"本次发出的快照"
+//   - 启动初始化时以"已与云端合并后的完整快照"为基线（云端即权威）
+// 只下发差异字段，另一端并发修改的其它项不会被整对象覆盖。
+let sleepSettingsCloudBaseline = null;
+
+// [v9.42.x-sync] 本地待发送设置快照（修 E 读取侧）：Watch 回推旧值时保护尚未落云的本地修改
+let sleepSettingsPendingSnapshot = null;
+
+function __buildSleepCloudSettingsSnapshot() {
+    return {
+        enabled: sleepSettings.enabled,
+        plannedBedtime: sleepSettings.plannedBedtime,
+        plannedWakeTime: sleepSettings.plannedWakeTime,
+        napPlanStart: sleepSettings.napPlanStart || '12:00',   // [v9.36.5] 小睡计划时段跨设备同步
+        napPlanEnd: sleepSettings.napPlanEnd || '14:00',       // [v9.36.5] 小睡计划时段跨设备同步
+        targetDurationMinutes: sleepSettings.targetDurationMinutes,
+        durationTolerance: sleepSettings.durationTolerance,
+        toleranceReward: sleepSettings.toleranceReward,
+        autoDetectWake: sleepSettings.autoDetectWake,
+        wakeDetectThreshold: sleepSettings.wakeDetectThreshold,
+        earlyBedtimeRate: sleepSettings.earlyBedtimeRate,
+        lateBedtimeRate: sleepSettings.lateBedtimeRate,
+        earlyWakeRate: sleepSettings.earlyWakeRate,
+        lateWakeRate: sleepSettings.lateWakeRate,
+        durationDeviationRate: sleepSettings.durationDeviationRate,
+        cardMode: sleepSettings.cardMode,
+        napEnabled: sleepSettings.napEnabled,
+        napDurationMinutes: sleepSettings.napDurationMinutes,
+        napMaxDurationMinutes: sleepSettings.napMaxDurationMinutes,
+        napMinDurationMinutes: sleepSettings.napMinDurationMinutes,
+        napReward: sleepSettings.napReward,
+        napAlarmEnabled: sleepSettings.napAlarmEnabled,
+        napVibrateEnabled: sleepSettings.napVibrateEnabled,
+        nightAlarmMode: sleepSettings.nightAlarmMode,
+        sleepAlarmEnabled: sleepSettings.sleepAlarmEnabled,
+        autoSyncSystemAlarm: sleepSettings.autoSyncSystemAlarm,
+        earnCategory: sleepSettings.earnCategory,
+        spendCategory: sleepSettings.spendCategory,
+        countdownSeconds: sleepSettings.countdownSeconds,
+        preciseSleepEnabled: sleepSettings.preciseSleepEnabled === true,   // [v9.41.0] 实际睡眠数据总开关
+        sleepRewardBasis: (sleepSettings.sleepRewardBasis === 'actual') ? 'actual' : 'record',   // [v9.41.0] 睡眠奖励依据
+        lastUpdated: sleepSettings.lastUpdated
+    };
+}
+
+// 相对基线发生变化的字段（不含 lastUpdated）
+function __diffSleepSettingsForCloud(current) {
+    const base = sleepSettingsCloudBaseline || {};
+    const out = {};
+    for (const k of Object.keys(current)) {
+        if (k === 'lastUpdated') continue;
+        if (base[k] !== current[k]) out[k] = current[k];
+    }
+    return out;
+}
+
+// 应用云端设置后调用：云端已是权威值，基线重置为当前完整快照
+function __resetSleepSettingsCloudBaseline() {
+    sleepSettingsCloudBaseline = __buildSleepCloudSettingsSnapshot();
+}
+
 // [v7.32.0] 保存睡眠状态 - 参考屏幕时间系统重构
 function saveSleepState() {
     // 更新本地时间戳
     sleepState.lastUpdated = Date.now();
+    // [v9.42.x-sync] 修订号单调递增，跨设备先后判定不再依赖本地时钟（D）
+    sleepState.stateRev = (Number(sleepState.stateRev) || 0) + 1;
     
     // [v7.11.2] 优先保存到 Android 原生存储
     if (window.Android?.saveSleepStateNative) {
@@ -160,16 +222,28 @@ function saveSleepState() {
             isSleeping: sleepState.isSleeping,
             sleepStartTime: sleepState.sleepStartTime,
             lastUpdated: sleepState.lastUpdated,
-            clientId: clientId  // [v9.8.0] 防本机回环（clientId 在 app-1.js L49 定义，与任务系统 tb_running 一致）
+            clientId: clientId,  // [v9.8.0] 防本机回环（clientId 在 app-1.js L49 定义，与任务系统 tb_running 一致）
+            // [v9.42.x-sync] 跨设备收敛/幂等字段
+            sessionId: sleepState.sessionId || null,
+            rev: Number(sleepState.stateRev) || 0,
+            lastSettledSessionId: sleepState.lastSettledSessionId || null,
+            lastSettledAt: Number(sleepState.lastSettledAt) || 0,
+            lastSettledStartTime: Number(sleepState.lastSettledStartTime) || 0,
+            pendingSleep: sleepState.pendingSleep || null,
+            // [v9.42.x-sync] 会话发起者：跨设备识别"谁该发声"。本机亲自开始时=本机 clientId；
+            // 接管端只透传原值，绝不改成自己（否则发起端会被误判成"非发起端"而静音）。
+            initiatorClientId: sleepState.initiatorClientId || null
         };
 
         // [v9.11.0] 5s 退避 → [v9.37.2] ★ 合并尾写：睡眠状态是"必须送达"的关键事件
         // 旧行为若在此丢写，云端会长期停留在错误状态（平板端永远进不了睡眠态）
         // [v9.37.2] 去掉 _.set()：云函数已包一层，客户端再包会存成命令包装体
         __sleepCloudWrite('sleepState', 5000, () => {
+            sleepStateCloudWritePending = true;
             DAL.saveProfile({ sleepStateShared: sharedState })
-                .then(() => console.log('[saveSleepState] 云端同步成功:', sharedState.isSleeping ? '睡眠中' : '未睡眠'))
+                .then(() => { sleepStateCloudWritePending = false; console.log('[saveSleepState] 云端同步成功:', sharedState.isSleeping ? '睡眠中' : '未睡眠'); })
                 .catch(e => {
+                    sleepStateCloudWritePending = false;
                     console.error('[saveSleepState] 云端同步失败:', e.message);
                     // 失败后清除退避，下次可立即重试
                     __sleepCloudWriteFailed('sleepState');
@@ -180,7 +254,66 @@ function saveSleepState() {
     }
 }
 
-// [v10.0.0] 保存睡眠历史记录（纯云端化改造）
+// [v9.42.x-sync] 睡眠结算幂等台账：同一会话只允许结算一次（A/C 共用）
+// 作用域：内存 in-flight + 本地持久化台账（跨进程重启仍有效）+ 本地交易会话号反查
+const SLEEP_SETTLED_LEDGER_KEY = 'sleepSettledSessions';
+const sleepSettlementInFlight = new Set();
+let sleepSettledLedgerCache = null;
+
+function __loadSleepSettledLedger() {
+    if (sleepSettledLedgerCache) return sleepSettledLedgerCache;
+    let list = [];
+    try {
+        const raw = JSON.parse(localStorage.getItem(SLEEP_SETTLED_LEDGER_KEY) || '[]');
+        if (Array.isArray(raw)) list = raw;
+    } catch (e) { list = []; }
+    sleepSettledLedgerCache = list;
+    return list;
+}
+
+function __isSleepSessionSettled(sessionId) {
+    if (!sessionId) return false;
+    if (sleepSettlementInFlight.has(sessionId)) return true;
+    const ledger = __loadSleepSettledLedger();
+    if (ledger.some(x => x && x.id === sessionId)) return true;
+    // 本机交易里已有该会话（另一端先结算、交易已同步到本机时也能拦住）
+    try {
+        if (typeof transactions !== 'undefined' && Array.isArray(transactions)) {
+            const deterministicId = 'slp_' + sessionId;
+            if (transactions.some(t => t && (t.id === deterministicId || (t.sleepData && t.sleepData.sessionId === sessionId)))) {
+                return true;
+            }
+        }
+    } catch (e) { /* 忽略 */ }
+    return false;
+}
+
+function __markSleepSessionSettled(sessionId) {
+    if (!sessionId) return;
+    sleepSettlementInFlight.add(sessionId);
+    const ledger = __loadSleepSettledLedger();
+    if (!ledger.some(x => x && x.id === sessionId)) {
+        ledger.unshift({ id: sessionId, at: Date.now() });
+        if (ledger.length > 30) ledger.length = 30;
+        try { localStorage.setItem(SLEEP_SETTLED_LEDGER_KEY, JSON.stringify(ledger)); } catch (e) { /* 忽略 */ }
+    }
+}
+
+// 结算流程结束后释放内存标记（持久化台账仍在，重放仍会被拦住）
+function __clearSleepSettlementInFlight(sessionId) {
+    if (sessionId) sleepSettlementInFlight.delete(sessionId);
+}
+
+// [v9.42.x-sync] 状态云端写入中的标记：避免把尚未上传的新本地状态被同修订号的旧云端状态覆盖
+let sleepStateCloudWritePending = false;
+
+// [v9.42.x-sync] 会话ID生成：设备ID + 毫秒，天然唯一且可跨端传播
+function __newSleepSessionId(startMs) {
+    const dev = (typeof currentDeviceId !== 'undefined' && currentDeviceId) ? currentDeviceId : 'dev';
+    return `${dev}-${Number(startMs) || Date.now()}`;
+}
+
+
 // 本地 sleepHistory 数组已废弃，权威源为 tb_transaction（通过 Transaction Watch 实时同步）
 // 本函数仅保留：更新 sleepState.lastSleepRecord + 失效本地缓存
 function saveSleepHistory(sleepRecord) {
@@ -247,45 +380,8 @@ function clearSleepHistoryCache() {
     _sleepHistoryCache = null;
 }
 
-// [v7.11.3] 保存睡眠设置到云端共享字段
-function saveSleepSettingsShared(reason = 'save') {
-    if (!isLoggedIn() || !DAL.profileId) return;
-    const sharedSettings = { ...sleepSettings };
-    if (!sharedSettings.lastUpdated) {
-        sharedSettings.lastUpdated = new Date().toISOString();
-        sleepSettings.lastUpdated = sharedSettings.lastUpdated;
-    }
-    // [v9.11.0] 5s 退避 → [v9.37.2] 合并尾写；去掉 _.set() 命令包装（详见 app-1.js 文件头）
-    __sleepCloudWrite('sleepSettingsShared', 5000, () => {
-        DAL.saveProfile({ sleepSettingsShared: sharedSettings })
-            .then(() => console.log('[SleepSettingsShared] 云端同步成功, reason:', reason))
-            .catch(e => {
-                console.error('[SleepSettingsShared] 云端同步失败:', e.message);
-                __sleepCloudWriteFailed('sleepSettingsShared');
-            });
-    });
-}
-
-// [v7.11.3] 保存睡眠状态到云端共享字段
-// [v7.16.0] 统一睡眠状态，不再区分午睡/夜间
-function saveSleepStateShared(reason = 'save') {
-    if (!isLoggedIn() || !DAL.profileId) return;
-    const sharedState = {
-        isSleeping: sleepState.isSleeping,
-        sleepStartTime: sleepState.sleepStartTime,
-        lastUpdated: sleepState.lastUpdated || Date.now()
-    };
-    // [v9.11.0] 5s 退避 → [v9.37.2] 合并尾写（旧实现在窗口内直接 return，静默丢写）
-    // [v9.37.2] 去掉 _.set() 命令包装
-    __sleepCloudWrite('sleepStateShared', 5000, () => {
-        DAL.saveProfile({ sleepStateShared: sharedState })
-            .then(() => console.log('[SleepStateShared] 云端同步成功, reason:', reason))
-            .catch(e => {
-                console.error('[SleepStateShared] 云端同步失败:', e.message);
-                __sleepCloudWriteFailed('sleepStateShared');
-            });
-    });
-}
+// [v9.42.x-sync] 已删除 saveSleepSettingsShared(reason)：v9.8.0 双写改造的兼容入口，
+// 全库 0 调用（设置统一走 saveSleepSettings，状态统一走 saveSleepState）。
 
 // [v7.11.3] 从云端共享设置应用到本地
 // [v7.33.8] 修复：全新安装时（localUpdated=0），旧格式云端数据不应覆盖代码默认值
@@ -305,9 +401,19 @@ function applySleepSettingsFromCloud(cloudSettings, source = 'cloud', force = fa
     }
     
     if (force || cloudUpdated >= localUpdated) {
-        sleepSettings = { ...sleepSettings, ...cloudSettings };
-        // [v7.33.8] 应用云端值后立即写入本地，建立有效时间戳
-        sleepSettings.lastUpdated = cloudSettings.lastUpdated || new Date().toISOString();
+        // [v9.42.x-sync] 字段级合并（修 E 读取侧）：
+        // 1) 云端字段逐项合并，不再整对象覆盖
+        // 2) 本机尚未落云的修改优先，避免"刚改完被 Watch 回推的旧值打回去"
+        const pending = sleepSettingsPendingSnapshot;
+        const merged = { ...sleepSettings };
+        for (const k of Object.keys(cloudSettings)) {
+            if (pending && pending[k] !== undefined && pending[k] !== cloudSettings[k]) continue;
+            merged[k] = cloudSettings[k];
+        }
+        sleepSettings = merged;
+        sleepSettings.lastUpdated = pending
+            ? (sleepSettings.lastUpdated || cloudSettings.lastUpdated || new Date().toISOString())
+            : (cloudSettings.lastUpdated || new Date().toISOString());
         localStorage.setItem('sleepSettings', JSON.stringify(sleepSettings));
         if (window.Android?.saveSleepSettingsNative) {
             window.Android.saveSleepSettingsNative(JSON.stringify(sleepSettings));
@@ -318,13 +424,33 @@ function applySleepSettingsFromCloud(cloudSettings, source = 'cloud', force = fa
     return false;
 }
 
+// [v9.42.x-sync] 本机是否为"非发起端"（只做状态接管，不发声）
+function __isRemoteSleepSession() {
+    return sleepState.remoteAdopted === true;
+}
+
+// [v9.42.x-sync] 撤销本机所有睡眠类系统闹钟（夜间 ALARM_ID_SLEEP / 小睡 ALARM_ID_NAP）
+// 用途：① 非发起端从不排闹钟，升级后清掉旧构建遗留的 PendingIntent；② 启动时清理无睡眠会话的残留
+function __cancelLocalSleepAlarms(reason) {
+    if (!window.Android?.cancelAlarmWithId) return;
+    try {
+        window.Android.cancelAlarmWithId(ALARM_ID_NAP);
+        window.Android.cancelAlarmWithId(ALARM_ID_SLEEP);
+        console.log('[Sleep] 已撤销本机睡眠类系统闹钟:', reason);
+    } catch (e) { /* 忽略 */ }
+}
+
 // [v7.11.3] 从云端共享状态应用到本地
 // [v9.8.0] 新增：clientId 防本机回环 + 检测"被其他端结束"自动触发 doSleepSettlement
+// [v9.42.x-sync] 收敛规则重写：
+//   - 先后判定改用修订号 rev（不依赖设备本地时钟，修 D）
+//   - 同会话"结束"事件无条件采纳（修 D 的结束被忽略）
+//   - 被其他端结束时，仅在云端未声明该会话已结算时补结算（修 A，且不重复记账，见 C）
 function applySleepStateFromCloud(cloudState, source = 'cloud') {
     if (!cloudState) return false;
     // [v9.37.2] ★ 防御性解包：历史脏数据（_.set() 命令包装体）在应用前先还原。
     // 未解包时 cloudState.lastUpdated === undefined → cloudUpdated = 0，
-    // 下方 `cloudUpdated > localUpdated` 恒为 false → 跨设备睡眠状态**静默失效**
+    // 下方比较恒为 false → 跨设备睡眠状态**静默失效**
     // （用户反馈"手机开睡眠、平板无法结束"的直接根因）。
     cloudState = __unwrapProfileField(cloudState);
     if (!cloudState) return false;
@@ -335,44 +461,212 @@ function applySleepStateFromCloud(cloudState, source = 'cloud') {
         return false;
     }
 
-    const cloudUpdated = cloudState.lastUpdated || 0;
-    const localUpdated = sleepState.lastUpdated || 0;
-    if (cloudUpdated > localUpdated) {
-        // [v9.8.0] 捕获本地变更前状态，用于判断"被其他端结束"以触发自动结算
-        const wasSleeping = sleepState.isSleeping === true;
+    const cloudUpdated = Number(cloudState.lastUpdated) || 0;
+    const localUpdated = Number(sleepState.lastUpdated) || 0;
+    const hasCloudRev = Number.isFinite(Number(cloudState.rev));
+    const cloudRev = hasCloudRev ? Number(cloudState.rev) : 0;
+    const localRev = Number(sleepState.stateRev) || 0;
+    const sameSessionEnd = !!(cloudState.sessionId && sleepState.sessionId && cloudState.sessionId === sleepState.sessionId && cloudState.isSleeping === false);
 
-        if (cloudState.isSleeping !== undefined) sleepState.isSleeping = cloudState.isSleeping;
-        if (cloudState.sleepStartTime !== undefined) sleepState.sleepStartTime = cloudState.sleepStartTime;
-        // [v7.16.0] 兼容旧版云端数据：如果旧数据有 isNapping=true，转换为统一的 isSleeping
-        if (cloudState.isNapping && cloudState.napStartTime && !cloudState.isSleeping) {
-            sleepState.isSleeping = true;
-            sleepState.sleepStartTime = cloudState.napStartTime;
+    let accept = false;
+    if (hasCloudRev) {
+        if (sameSessionEnd) {
+            accept = true;   // 同一会话的结束事件永远采纳，避免时钟偏差吞掉"已结束"
+        } else if (cloudRev > localRev) {
+            accept = true;
+        } else if (cloudRev === localRev) {
+            // 同修订号：本机有未上传的新写入时不采纳，避免覆盖；否则以云端为准（收敛到云端最后写入）
+            accept = !sleepStateCloudWritePending && cloudUpdated >= localUpdated;
         }
-        sleepState.lastUpdated = cloudUpdated;
-        localStorage.setItem('sleepState', JSON.stringify(sleepState));
-        if (window.Android?.saveSleepStateNative) {
-            window.Android.saveSleepStateNative(JSON.stringify(sleepState));
-        }
-        console.log('[Sleep] 已应用云端状态:', source, 'ts=', cloudUpdated);
+    } else {
+        // 旧格式（无 rev）：沿用时间戳规则；无任何时间戳的脏数据直接忽略
+        if (cloudUpdated <= 0) return false;
+        accept = sameSessionEnd || cloudUpdated > localUpdated;
+    }
+    if (!accept) return false;
 
-        // [v9.8.0] 检测"被其他端结束睡眠"：watch/init 触发时，本地原本在睡眠中，云端变为未睡眠 → 触发 doSleepSettlement
-        // 与 B 端 endSleep 行为一致，确保 A 端离网被结束后能正确结算入账
-        if (wasSleeping && cloudState.isSleeping === false && sleepState.sleepStartTime) {
-            console.log('[applySleepStateFromCloud] 检测到被其他端结束睡眠，触发自动结算');
-            const startTime = sleepState.sleepStartTime;
+    // [v9.8.0] 捕获本地变更前状态，用于判断"被其他端结束"以触发自动结算
+    const wasSleeping = sleepState.isSleeping === true;
+    const prevStartTime = sleepState.sleepStartTime || null;
+    const prevSessionId = sleepState.sessionId || null;
+
+    if (cloudState.isSleeping !== undefined) sleepState.isSleeping = cloudState.isSleeping;
+    if (cloudState.sleepStartTime !== undefined) sleepState.sleepStartTime = cloudState.sleepStartTime;
+    // [v9.42.x-sync] 会话与修订号随云端同步，保证两端判定使用同一套键
+    if (cloudState.sessionId !== undefined) sleepState.sessionId = cloudState.sessionId || null;
+    if (hasCloudRev) sleepState.stateRev = cloudRev;
+    if (cloudState.lastSettledSessionId !== undefined) sleepState.lastSettledSessionId = cloudState.lastSettledSessionId || null;
+    if (cloudState.lastSettledAt !== undefined) sleepState.lastSettledAt = Number(cloudState.lastSettledAt) || 0;
+    if (cloudState.lastSettledStartTime !== undefined) sleepState.lastSettledStartTime = Number(cloudState.lastSettledStartTime) || 0;
+    if (cloudState.pendingSleep !== undefined) sleepState.pendingSleep = cloudState.pendingSleep || null;
+    // [v9.42.x-sync] 标记本机是否只是"状态接管端"：以会话发起者 initiatorClientId 为准
+    // （接管端写云端时会透传该字段，不会把自己写成发起者）。
+    // 只在本机生效、不上传；睡眠结束不立即清除（自动补结算的提示音仍需静音），
+    // 下次本机真正开始睡眠时由 startSleepCountdown / startSleepRecording 复位为 false。
+    if (cloudState.initiatorClientId) {
+        sleepState.initiatorClientId = cloudState.initiatorClientId;
+    } else if (cloudState.isSleeping === true && cloudState.clientId) {
+        // 旧文档无 initiatorClientId：当时的写入者就是发起者
+        sleepState.initiatorClientId = cloudState.clientId;
+    }
+    if (cloudState.isSleeping === true) {
+        sleepState.remoteAdopted = !!(sleepState.initiatorClientId && sleepState.initiatorClientId !== clientId);
+    }
+    // [v7.16.0] 兼容旧版云端数据：如果旧数据有 isNapping=true，转换为统一的 isSleeping
+    if (cloudState.isNapping && cloudState.napStartTime && !cloudState.isSleeping) {
+        sleepState.isSleeping = true;
+        sleepState.sleepStartTime = cloudState.napStartTime;
+    }
+    sleepState.lastUpdated = cloudUpdated;
+    localStorage.setItem('sleepState', JSON.stringify(sleepState));
+    if (window.Android?.saveSleepStateNative) {
+        window.Android.saveSleepStateNative(JSON.stringify(sleepState));
+    }
+    console.log('[Sleep] 已应用云端状态:', source, 'rev=', cloudRev, 'rev(local→)', sleepState.stateRev, 'ts=', cloudUpdated);
+
+    // [v9.42.x-sync] 修 F（仅状态接管，不排闹钟）：
+    // 收到远端的"计划入睡" → 到点由本机接管为睡眠中（发起端被系统杀掉时也不会丢开始事件）
+    // 注意：睡眠同步范围仅覆盖记录与开始/结束操作，**系统闹钟只在发起端本机排定**，
+    //       其他端接管状态时不排任何闹钟（夜间、小睡同等对待）
+    if (cloudState.pendingSleep && Number(cloudState.pendingSleep.startAt) > 0) {
+        __scheduleRemotePendingPromotion(cloudState.pendingSleep);
+    }
+
+    // [v9.42.x-sync] 非发起端不保留任何睡眠系统闹钟：
+    // 旧构建（11:32:03 那版）曾按本机设置在非发起端排过 ALARM_TRIGGER_2/3，升级后这些 PendingIntent
+    // 仍可能留在 AlarmManager 里。只要识别到这是其他端的会话，就把本机的睡眠/小睡闹钟全部撤销。
+    if (sleepState.remoteAdopted === true) __cancelLocalSleepAlarms('remote-adopted');
+
+    // [v9.8.0]/[v9.42.x-sync] 检测"被其他端结束睡眠"：本地原本在睡眠中，云端变为未睡眠
+    // 仅当云端未声明该会话已结算时才补结算（否则结束端已建记录，重复结算会双记账）
+    if (wasSleeping && cloudState.isSleeping === false && prevStartTime && !__isSleepSessionSettled(prevSessionId)) {
+        const settledSession = cloudState.lastSettledSessionId || null;
+        const settledStartMs = Number(cloudState.lastSettledStartTime) || 0;
+        const settledSameSession = !!(settledSession && prevSessionId && settledSession === prevSessionId);
+        // 双端各自开始的极端场景：会话号可能不同，但入睡时刻几乎相同 → 按起始时刻近似判定同一场睡眠
+        const settledSameStart = !!(settledStartMs && Math.abs(settledStartMs - prevStartTime) <= 120000);
+        if (settledSameSession || settledSameStart) {
+            console.log('[applySleepStateFromCloud] 该会话已由其他端结算（标记命中），跳过重复结算');
+        } else {
+            console.log('[applySleepStateFromCloud] 检测到被其他端结束且无结算标记，触发补结算');
             const wakeTime = Date.now();
-            const durationMinutes = Math.floor((wakeTime - startTime) / 60000);
+            const durationMinutes = Math.floor((wakeTime - prevStartTime) / 60000);
             const detectedType = (typeof detectSleepType === 'function')
-                ? detectSleepType(startTime, wakeTime)
+                ? detectSleepType(prevStartTime, wakeTime)
                 : 'night';
             if (typeof doSleepSettlement === 'function') {
-                doSleepSettlement(startTime, wakeTime, durationMinutes, detectedType);
+                doSleepSettlement(prevStartTime, wakeTime, durationMinutes, detectedType, prevSessionId);
             }
         }
-
-        return true;
     }
-    return false;
+
+    return true;
+}
+
+// [v9.42.x-sync] 远端"计划入睡"接管（F/G）
+let __remotePendingPromotionTimer = null;
+
+function __scheduleRemotePendingPromotion(pending) {
+    if (!pending || !Number(pending.startAt)) return;
+    // 本机自己的倒计时由本地定时器/启动补接管处理，不走远端通道
+    if (pending.deviceId && pending.deviceId === currentDeviceId) return;
+    const startAt = Number(pending.startAt);
+    const delay = startAt - Date.now();
+    if (delay < 0) {
+        // 刚错过（≤5 分钟）才补接管；更久视为过期计划（可能已在另一端取消），不接管
+        if (-delay <= 5 * 60000) promotePendingSleepToRecording(pending.sessionId);
+        return;
+    }
+    if (delay > 12 * 3600 * 1000) return;   // 超过 12 小时的计划视为无效
+    if (__remotePendingPromotionTimer) clearTimeout(__remotePendingPromotionTimer);
+    const expectedSession = pending.sessionId || null;
+    __remotePendingPromotionTimer = setTimeout(() => {
+        __remotePendingPromotionTimer = null;
+        promotePendingSleepToRecording(expectedSession);
+    }, Math.min(delay + 800, 2147483647));
+    console.log('[Sleep] 已按远端计划排定入睡接管:', new Date(startAt).toLocaleTimeString());
+}
+
+// 把本地 pendingSleep 提升为"正在睡眠"（发起端进程被杀时由任意在线端兜底）
+function promotePendingSleepToRecording(expectedSessionId) {
+    const pending = sleepState.pendingSleep;
+    if (!pending || !pending.startAt) return false;
+    if (expectedSessionId && pending.sessionId !== expectedSessionId) return false; // 计划已被替换/取消
+    if (sleepState.isSleeping) return false;
+    const startAt = Number(pending.startAt);
+    if (!startAt || Date.now() < startAt) return false;
+    if (Date.now() - startAt > 12 * 3600 * 1000) return false;
+
+    sleepState.isSleeping = true;
+    sleepState.sleepStartTime = startAt;
+    sleepState.sessionId = pending.sessionId || __newSleepSessionId(startAt);
+    sleepState.pendingSleep = null;
+    sleepState.unlockCount = 0;
+    sleepState.lastUnlockTime = null;
+    // [v9.42.x-sync] 计划来自其他设备 → 本机只是接管端：不发声、不排闹钟
+    if (!sleepState.initiatorClientId && pending.deviceId && pending.deviceId !== currentDeviceId) {
+        // 旧计划可能没带发起者 clientId：保持"非本机"，由 remoteAdopted 走静音分支
+        sleepState.initiatorClientId = null;
+    }
+    sleepState.remoteAdopted = !!(pending.deviceId && pending.deviceId !== currentDeviceId)
+        || !!(sleepState.initiatorClientId && sleepState.initiatorClientId !== clientId);
+    if (!sleepState.remoteAdopted && !sleepState.initiatorClientId) sleepState.initiatorClientId = clientId;
+    saveSleepState();
+    updateSleepCard();
+    if (typeof updateAllUI === 'function') updateAllUI();
+    try { if (window.Android?.startSleepMonitor) window.Android.startSleepMonitor(); } catch (e) { /* 忽略 */ }
+    // [v9.42.x-sync] 不排系统闹钟：闹钟只在发起端本机按本机设置排定，接管端只同步状态
+    if (sleepState.remoteAdopted === true) __cancelLocalSleepAlarms('remote-pending-promoted');
+    try {
+        if (typeof sleepDurationTimer !== 'undefined' && sleepDurationTimer) clearInterval(sleepDurationTimer);
+        sleepDurationTimer = setInterval(updateSleepDurationDisplay, 1000);
+    } catch (e) { /* 忽略 */ }
+    console.log('[Sleep] 已接管计划入睡（仅状态，不排闹钟）:', new Date(startAt).toLocaleString());
+    return true;
+}
+
+// [v9.42.x-sync] 已删除 __scheduleRemoteWakeAlarm()：睡眠同步范围仅覆盖记录与开始/结束操作，
+// 系统闹钟只在发起端本机排定；非发起端接管状态时不排闹钟（避免另一端误响）。
+
+// [v9.42.x-sync] 从一份 profile 文档重应用睡眠设置 + 状态（B：统一补偿入口）
+// 调用方：Profile Watch 初始快照、reconcileCloudAfterWatch 增量/全量路径
+function reapplySleepFromProfileDoc(doc, source = 'profile-pull', settingsForce = false) {
+    if (!doc) return false;
+    let updated = false;
+    try {
+        if (doc.sleepSettingsShared) {
+            updated = applySleepSettingsFromCloud(doc.sleepSettingsShared, source, settingsForce) || updated;
+        } else if (doc.deviceSleepSettings && currentDeviceId && doc.deviceSleepSettings[currentDeviceId]) {
+            updated = applySleepSettingsFromCloud(doc.deviceSleepSettings[currentDeviceId], source, settingsForce) || updated;
+        }
+        if (doc.sleepStateShared) {
+            updated = applySleepStateFromCloud(doc.sleepStateShared, source) || updated;
+        } else if (doc.deviceSleepState && currentDeviceId && doc.deviceSleepState[currentDeviceId]) {
+            updated = applySleepStateFromCloud(doc.deviceSleepState[currentDeviceId], source) || updated;
+        }
+    } catch (e) {
+        console.warn('[Sleep] 从 profile 重应用失败:', e?.message || e);
+    }
+    if (updated) {
+        try { updateSleepCardVisibility(); } catch (e) { /* 忽略 */ }
+        try { updateSleepSettingsSummary(); } catch (e) { /* 忽略 */ }
+        try { updateSleepCard(); } catch (e) { /* 忽略 */ }
+    }
+    return updated;
+}
+
+// [v9.42.x-sync] 主动拉取 tb_profile 并重应用睡眠字段（B：增量补偿链路原本完全不覆盖 tb_profile）
+async function pullSleepProfileFromCloud(source = 'reconcile') {
+    try {
+        if (typeof isLoggedIn !== 'function' || !isLoggedIn()) return false;
+        if (typeof DAL === 'undefined' || typeof DAL.loadProfile !== 'function') return false;
+        const doc = await DAL.loadProfile();
+        if (!doc) return false;
+        return reapplySleepFromProfileDoc(doc, source, false);
+    } catch (e) {
+        console.warn('[Sleep] 补偿拉取 profile 失败:', e?.message || e);
+        return false;
+    }
 }
 
 // [v9.38.2] 已删除 getLatestDeviceState()：它是 v9.8.0「deviceSleepState → sleepStateShared」
@@ -536,6 +830,41 @@ function initSleepSettings() {
         console.log('[initSleepSettings] 未登录或无profileData，使用本地');
     }
 
+    // [v9.42.x-sync] 设置字段同步基线（修 E）
+    // 云端已有设置 → 以"当前（已与云端合并的）完整快照"为基线，之后只上传差异；
+    // 云端完全没有 → 置空，让下一次保存把本地全量推上去。
+    try {
+        const hasCloudSettings = isLoggedIn() && (DAL.profileData?.sleepSettingsShared
+            || (DAL.profileData?.deviceSleepSettings && DAL.profileData.deviceSleepSettings[currentDeviceId]));
+        if (hasCloudSettings) __resetSleepSettingsCloudBaseline();
+        else sleepSettingsCloudBaseline = null;
+    } catch (e) { /* 忽略 */ }
+
+    // [v9.42.x-sync] 修 F：进程被杀 / WebView 后台冻结导致倒计时回调没执行 → 启动时按本地持久化的 pendingSleep 补进入睡
+    try {
+        const pending = sleepState.pendingSleep;
+        if (pending && pending.startAt && !sleepState.isSleeping) {
+            const now = Date.now();
+            const startAt = Number(pending.startAt);
+            const withinWindow = now >= startAt && (now - startAt) <= 12 * 3600 * 1000;
+            if (withinWindow && pending.deviceId === currentDeviceId) {
+                console.log('[Sleep] 启动补进入睡（倒计时已到点）:', new Date(startAt).toLocaleString());
+                sleepCountdownState.endTime = startAt;
+                startSleepRecording();
+            } else if (now >= startAt && (now - startAt) <= 5 * 60000) {
+                // 远端计划只补"刚错过"的（≤5 分钟），更久的可能已被取消，不接管
+                promotePendingSleepToRecording(pending.sessionId);
+            }
+        }
+    } catch (e) {
+        console.warn('[Sleep] 启动补进入睡失败:', e?.message || e);
+    }
+
+    // [v9.42.x-sync] 启动清理：本机没有在睡眠时，残留的睡眠类系统闹钟一定是旧构建遗留（非发起端排的），撤销
+    try {
+        if (!sleepState.isSleeping) __cancelLocalSleepAlarms('startup-not-sleeping');
+    } catch (e) { /* 忽略 */ }
+
     // [v9.38.2] 已删除 v9.36.5 的"夜间计划被小睡计划污染"一次性修复：数据早已修复（云端 plannedBedtime 正常），
     // 该分支每次启动仍要读 localStorage 标记并比对云端，属纯空转。
 
@@ -630,8 +959,8 @@ function updateSleepSettingsSummary() {
     if (nightSummary) {
         const hours = Math.floor(sleepSettings.targetDurationMinutes / 60);
         const mins = sleepSettings.targetDurationMinutes % 60;
-        const durationText = mins > 0 ? `${hours}时${mins}分` : `${hours}时`;
-        nightSummary.textContent = `${sleepSettings.plannedBedtime}入睡 · ${durationText} · 奖励${sleepSettings.toleranceReward}分`;
+        const durationText = mins > 0 ? `${hours}小时${mins}分钟` : `${hours}小时`;
+        nightSummary.textContent = `${formatSettingClockText(sleepSettings.plannedBedtime)}入睡 · ${durationText} · 奖励${sleepSettings.toleranceReward}分钟`;
     }
     // [v9.41.0] 实际睡眠数据摘要
     updatePreciseSleepSummary();
@@ -782,12 +1111,11 @@ function getAnyDeviceSleepForNight(dateStr) {
     ) || null;
 }
 
-// 打开导入弹窗：默认带入"昨夜"（今天结束）记录区间作为初始值
+// 打开导入弹窗：时刻留空，由用户填写设备读数（不再用记录睡眠值预填「实际入睡/醒来时间」）
 function showPreciseImportModal() {
     const modal = document.getElementById('preciseImportModal');
     if (!modal) return;
 
-    const night = getSleepRecordByEndDate(getLocalDateString(new Date()));
     const now = new Date();
     const bedDate = new Date(now); bedDate.setDate(bedDate.getDate() - 1);
 
@@ -798,10 +1126,10 @@ function showPreciseImportModal() {
     const devEl = document.getElementById('preciseImportDevice');
     const pasteEl = document.getElementById('preciseImportPaste');
 
-    bedDateEl.value = getLocalDateString(night ? new Date(night.sleepStartTime) : bedDate);
-    bedTimeEl.value = night ? formatSleepTimeHM(night.sleepStartTime) : (sleepSettings.plannedBedtime || '23:00');
-    wakeDateEl.value = getLocalDateString(night ? new Date(night.wakeTime) : now);
-    wakeTimeEl.value = night ? formatSleepTimeHM(night.wakeTime) : (sleepSettings.plannedWakeTime || '08:00');
+    bedDateEl.value = getLocalDateString(bedDate);
+    bedTimeEl.value = '';
+    wakeDateEl.value = getLocalDateString(now);
+    wakeTimeEl.value = '';
     devEl.value = '';
     pasteEl.value = '';
 
@@ -860,7 +1188,7 @@ function calcPreciseImportPreview() {
         } else {
             const dBed = Math.round((s - recordNight.sleepData.startTime) / 60000);
             const dWake = Math.round((w - recordNight.sleepData.wakeTime) / 60000);
-            const sign = (v) => (v >= 0 ? '+' : '') + v + '分';
+            const sign = (v) => (v >= 0 ? '+' : '') + v + '分钟';
             cmpEl.textContent = `仅作参考（依据＝记录睡眠 ${sign(dBed)}/${sign(dWake)}）`;
             cmpEl.style.color = 'var(--text-color-light)';
         }
@@ -1172,51 +1500,102 @@ function saveNapSettings() {
 }
 
 // [v7.9.7] 手动添加睡眠记录弹窗
+// [v9.42.x] 补录默认值分层：夜间跨日（昨天22:30→今天06:30），小睡当日（所选日+小睡计划时段）
+// 用户手动改过的字段记录在 manualSleepFieldDirty，切换类型/日期时不再覆盖
+let manualSleepFieldDirty = { sleepDate: false, sleepTime: false, wakeDate: false, wakeTime: false };
+
+function resetManualSleepFieldDirty() {
+    manualSleepFieldDirty = { sleepDate: false, sleepTime: false, wakeDate: false, wakeTime: false };
+}
+
+// 本地日期字符串 ±N 天（用正中午构造，避开时区/夏令时边界）
+function shiftLocalDateString(dateStr, days) {
+    const d = new Date(`${dateStr}T12:00:00`);
+    d.setDate(d.getDate() + days);
+    return getLocalDateString(d);
+}
+
+// 按睡眠类型写入默认值：只写"用户没手动改过"的字段
+function applyManualSleepTypeDefaults(type) {
+    const sleepDateEl = document.getElementById('manualSleepDate');
+    const sleepTimeEl = document.getElementById('manualSleepTime');
+    const wakeDateEl = document.getElementById('manualWakeDate');
+    const wakeTimeEl = document.getElementById('manualWakeTime');
+    if (!sleepDateEl || !sleepTimeEl || !wakeDateEl || !wakeTimeEl) return;
+
+    const todayStr = getLocalDateString(new Date());
+    if (type === 'nap') {
+        // 小睡：默认落在所选的那一天（未选择时用今天），入睡/醒来同一日，不跨日
+        if (!manualSleepFieldDirty.sleepDate) sleepDateEl.value = todayStr;
+        if (!manualSleepFieldDirty.sleepTime) sleepTimeEl.value = sleepSettings.napPlanStart || '12:00';
+        if (!manualSleepFieldDirty.wakeTime) wakeTimeEl.value = sleepSettings.napPlanEnd || '14:00';
+        if (!manualSleepFieldDirty.wakeDate) wakeDateEl.value = sleepDateEl.value || todayStr;
+    } else {
+        // 夜间：保持原有默认（入睡=昨天、起床=今天），跨日
+        const yesterday = new Date();
+        yesterday.setDate(yesterday.getDate() - 1);
+        if (!manualSleepFieldDirty.sleepDate) sleepDateEl.value = getLocalDateString(yesterday);
+        if (!manualSleepFieldDirty.sleepTime) sleepTimeEl.value = sleepSettings.plannedBedtime || '22:30';
+        if (!manualSleepFieldDirty.wakeTime) wakeTimeEl.value = sleepSettings.plannedWakeTime || '06:30';
+        if (!manualSleepFieldDirty.wakeDate) wakeDateEl.value = shiftLocalDateString(sleepDateEl.value, 1);
+    }
+}
+
+// 切换入睡日期时，起床日期跟随（小睡同日、夜间次日）；用户手动改过起床日期则不覆盖
+function syncManualSleepWakeDate() {
+    const sleepDateEl = document.getElementById('manualSleepDate');
+    const wakeDateEl = document.getElementById('manualWakeDate');
+    if (!sleepDateEl || !wakeDateEl) return;
+    if (!sleepDateEl.value || manualSleepFieldDirty.wakeDate) return;
+    wakeDateEl.value = shiftLocalDateString(sleepDateEl.value, manualSleepType === 'nap' ? 0 : 1);
+}
+
+function bindManualSleepInputs() {
+    const dirtyMap = {
+        manualSleepDate: 'sleepDate',
+        manualSleepTime: 'sleepTime',
+        manualWakeDate: 'wakeDate',
+        manualWakeTime: 'wakeTime'
+    };
+    Object.keys(dirtyMap).forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const onEdit = function () {
+            manualSleepFieldDirty[dirtyMap[id]] = true;
+            // 仅在"切换入睡日期"时联动起床日期，其余编辑只刷新预览，不覆盖用户输入
+            if (id === 'manualSleepDate') syncManualSleepWakeDate();
+            calculateManualSleepPreview();
+        };
+        el.oninput = onEdit;
+        el.onchange = onEdit;
+    });
+}
+
 function showManualSleepModal() {
     const modal = document.getElementById('manualSleepModal');
-    
-    // 默认日期：入睡为昨天，起床为今天
-    const today = new Date();
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-    
-    document.getElementById('manualSleepDate').value = getLocalDateString(yesterday);
-    document.getElementById('manualSleepTime').value = sleepSettings.plannedBedtime || '22:30';
-    document.getElementById('manualWakeDate').value = getLocalDateString(today);
-    document.getElementById('manualWakeTime').value = sleepSettings.plannedWakeTime || '06:30';
-    
-    // 添加实时计算事件
-    ['manualSleepDate', 'manualSleepTime', 'manualWakeDate', 'manualWakeTime'].forEach(id => {
-        document.getElementById(id).onchange = calculateManualSleepPreview;
-    });
-    
-    // 初始计算（并重置为夜间睡眠类型）
+
+    resetManualSleepFieldDirty();
+    bindManualSleepInputs();
+
+    // 初始计算（并重置为夜间睡眠类型，默认值由 applyManualSleepTypeDefaults 写入）
     setManualSleepType('night');
     
     modal.classList.remove('hidden');
 }
 
 // [v7.9.8] 从条形图点击进入手动补录，自动填充对应日期
-function showManualSleepModalForDate(targetDate) {
+// [v9.42.x] 小睡视图传入 type='nap'：所选日期当天入睡/醒来，默认小睡计划时段
+function showManualSleepModalForDate(targetDate, type) {
     const modal = document.getElementById('manualSleepModal');
-    
-    // targetDate 是睡眠周期日期（如 2026-01-28），入睡日期就是该日期，起床日期是第二天
-    const sleepDate = new Date(targetDate);
-    const wakeDate = new Date(sleepDate);
-    wakeDate.setDate(wakeDate.getDate() + 1);
-    
+
+    resetManualSleepFieldDirty();
+    // 日期来自用户所点的行，标记为已选定，默认值逻辑不得改动它
     document.getElementById('manualSleepDate').value = targetDate;
-    document.getElementById('manualSleepTime').value = sleepSettings.plannedBedtime || '22:30';
-    document.getElementById('manualWakeDate').value = getLocalDateString(wakeDate);
-    document.getElementById('manualWakeTime').value = sleepSettings.plannedWakeTime || '06:30';
-    
-    // 添加实时计算事件
-    ['manualSleepDate', 'manualSleepTime', 'manualWakeDate', 'manualWakeTime'].forEach(id => {
-        document.getElementById(id).onchange = calculateManualSleepPreview;
-    });
-    
-    // 初始计算（并重置为夜间睡眠类型）
-    setManualSleepType('night');
+    manualSleepFieldDirty.sleepDate = true;
+    bindManualSleepInputs();
+
+    // 初始计算（夜间沿用跨日默认，小睡当日默认）
+    setManualSleepType(type === 'nap' ? 'nap' : 'night');
     
     modal.classList.remove('hidden');
 }
@@ -1228,6 +1607,7 @@ function closeManualSleepModal() {
 // [睡眠补录] 当前选择类型：night=夜间睡眠 / nap=小睡（默认夜间）
 let manualSleepType = 'night';
 // 切换补录类型并刷新预览（[v9.36.5] 悬浮滑块滑动指示）
+// [v9.42.x] 切换时按类型写入默认值（仅覆盖用户未手动改过的字段）：小睡当日 / 夜间跨日
 function setManualSleepType(type) {
     manualSleepType = type;
     const switcher = document.getElementById('manualSleepTypeSwitcher');
@@ -1241,6 +1621,7 @@ function setManualSleepType(type) {
             indicator.style.transform = idx === 0 ? 'translateX(0)' : 'translateX(100%)';
         }
     }
+    applyManualSleepTypeDefaults(type);
     calculateManualSleepPreview();
 }
 
@@ -1274,7 +1655,7 @@ function calculateManualSleepPreview() {
     const durationMinutes = Math.floor((wakeTimeMs - sleepStartTime) / 60000);
     const hours = Math.floor(durationMinutes / 60);
     const mins = durationMinutes % 60;
-    durationEl.textContent = `${hours}小时${mins > 0 ? mins + '分' : ''}`;
+    durationEl.textContent = `${hours}小时${mins > 0 ? mins + '分钟' : ''}`;
     durationEl.style.color = 'var(--text-color)';
     
     // 计算奖惩 [v7.9.8] 使用固定颜色确保通透模式可读
@@ -1334,7 +1715,7 @@ async function submitManualSleep() {
     
     // 合理性检查
     if (durationMinutes < 60 || durationMinutes > 24 * 60) {
-        if (!await showConfirm(`睡眠时长为 ${Math.floor(durationMinutes / 60)}小时${durationMinutes % 60}分，是否继续？`, '时长确认')) {
+        if (!await showConfirm(`睡眠时长为 ${Math.floor(durationMinutes / 60)}小时${durationMinutes % 60}分钟，是否继续？`, '时长确认')) {
             return;
         }
     }
@@ -1362,9 +1743,10 @@ async function submitManualSleep() {
     if (useNap) {
         let mult = 1;
         try { mult = (typeof getEarnMultiplier === 'function') ? getEarnMultiplier() : 1; } catch (e) {}
-        const napRewardTotal = durationMinutes >= sleepSettings.napDurationMinutes
-            ? Math.round(sleepSettings.napReward * mult) : 0;
-        result = { totalReward: napRewardTotal, napTargetMinutes: sleepSettings.napDurationMinutes };
+        const napMet = durationMinutes >= sleepSettings.napDurationMinutes;
+        const napRewardTotal = napMet ? Math.round(sleepSettings.napReward * mult) : 0;
+        // [v9.42.x-nap] 记录与奖励脱钩：补录的小睡无论是否达标都写入，details.metTarget 标注是否达标
+        result = { totalReward: napRewardTotal, napTargetMinutes: sleepSettings.napDurationMinutes, metTarget: napMet };
         isPositive = true;
         sleepType = 'nap';
     } else {
@@ -1412,8 +1794,10 @@ async function submitManualSleep() {
         taskName: '睡眠时间管理',
         amount: Math.abs(result.totalReward) * 60, // 转换为秒
         timestamp: wakeTimeMs, // 使用起床时间作为记录时间
-        description: '📝 手动记录',
-        note: `手动记录: ${new Date(sleepStartTime).toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})} ~ ${new Date(wakeTimeMs).toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})}`,
+        description: (useNap && result.metTarget === false)
+            ? `📝 手动记录（未达 ${sleepSettings.napDurationMinutes} 分钟目标）`
+            : '📝 手动记录',
+        note: `手动记录: ${formatSleepTimeHM(sleepStartTime)} ~ ${formatSleepTimeHM(wakeTimeMs)}`,
         category: isPositive ? (sleepSettings.earnCategory || '系统') : (sleepSettings.spendCategory || '系统'),
         isSystem: true,
         sleepData: {
@@ -1490,12 +1874,16 @@ async function submitManualSleep() {
         const __createdTx = (typeof __getTxById === 'function') ? __getTxById(transaction.id) : null;
         __sleepIsRef = !!(__createdTx && typeof isSleepReferenceTx === 'function' && isSleepReferenceTx(__createdTx));
     } catch (e) { /* 判定失败不阻断，保守照常弹 */ }
-    if (!__sleepIsRef) {
+    if (!__sleepIsRef && !__isRemoteSleepSession()) {
         const __range = `${formatNotifyClock(sleepStartTime)}~${formatNotifyClock(wakeTimeMs)} · 用时 ${formatTime(Math.round(durationMinutes * 60))}`;
         if (useNap) {
-            showNotification('💤 已记录小睡', `${__range} · ${result.totalReward > 0 ? `+${result.totalReward}分` : '未达标'}`, 'task');
+            showNotification('💤 已记录小睡', `${__range} · ${result.totalReward > 0 ? `+${result.totalReward}分钟` : '未达标'}`, 'task');
+            // [v9.42.x-nap] 通知被关时也要有感知：补录小睡同样给 toast 明确反馈
+            showToast(result.totalReward > 0
+                ? `💤 小睡已记录：${formatSleepDuration(durationMinutes)} · 达成 ${sleepSettings.napDurationMinutes} 分钟目标 · +${result.totalReward}分钟`
+                : `💤 小睡已记录：${formatSleepDuration(durationMinutes)} · 目标 ${sleepSettings.napDurationMinutes} 分钟 · 未达标，未计奖励`, 4000);
         } else {
-            showNotification('😴 已记录睡眠', `${__range} · ${isPositive ? '+' : '-'}${Math.abs(result.totalReward)}分`, 'task');
+            showNotification('😴 已记录睡眠', `${__range} · ${isPositive ? '+' : '-'}${Math.abs(result.totalReward)}分钟`, 'task');
         }
     }
 }
@@ -1662,9 +2050,9 @@ function updateSleepDurationDisplay() {
     
     // 1小时内显示"xx分xx秒"，超过1小时显示"xx小时xx分"
     if (hours < 1) {
-        durationValue.textContent = `${mins}分${secs}秒`;
+        durationValue.textContent = `${mins}分钟${secs}秒`;
     } else {
-        durationValue.textContent = `${hours}小时${mins}分`;
+        durationValue.textContent = `${hours}小时${mins}分钟`;
     }
 }
 
@@ -1722,41 +2110,8 @@ function getSleepRecordForDate(dateStr) {
     };
 }
 
-// 从云端同步睡眠状态，确保 isSleeping/sleepStartTime 为最新值
-function syncSleepStateFromCloud() {
-    console.log('[Sleep] 尝试从云端同步状态...', {
-        isLoggedIn: isLoggedIn(),
-        currentDeviceId,
-        hasCloudState: !!DAL.profileData?.deviceSleepState?.[currentDeviceId]
-    });
-    
-    if (!isLoggedIn() || !currentDeviceId || !DAL.profileData?.deviceSleepState?.[currentDeviceId]) {
-        console.log('[Sleep] 无云端睡眠状态数据');
-        return false; // 无云端数据
-    }
-    
-    const cloudState = DAL.profileData.deviceSleepState[currentDeviceId];
-    const localUpdated = sleepState.lastUpdated || 0;
-    const cloudUpdated = cloudState.lastUpdated || 0;
-    
-    console.log('[Sleep] 状态时间对比:', { localUpdated, cloudUpdated, diff: cloudUpdated - localUpdated });
-    
-    if (cloudUpdated > localUpdated) {
-        console.log('[Sleep] 云端状态较新，同步:', cloudState);
-        if (cloudState.isSleeping !== undefined) sleepState.isSleeping = cloudState.isSleeping;
-        if (cloudState.sleepStartTime !== undefined) sleepState.sleepStartTime = cloudState.sleepStartTime;
-        // [v7.16.0] 向后兼容：旧云端的 isNapping 转换为统一 isSleeping
-        if (cloudState.isNapping && !cloudState.isSleeping) {
-            sleepState.isSleeping = true;
-            sleepState.sleepStartTime = cloudState.napStartTime || sleepState.sleepStartTime;
-        }
-        sleepState.lastUpdated = cloudUpdated;
-        localStorage.setItem('sleepState', JSON.stringify(sleepState));
-        return true; // 已同步
-    }
-    console.log('[Sleep] 本地状态较新或相同，无需同步');
-    return false;
-}
+// [v9.42.x-sync] 已删除 syncSleepStateFromCloud()：读取 v9.8.0 起已不存在的
+// deviceSleepState[currentDeviceId] 老字段，全库 0 调用。
 
 // [v7.9.8] 改为 async 以支持等待云端同步
 // [v9.36.5] 睡眠展示归属改为"结束时间"：今天结束的大小睡眠均显示为今天（仅影响展示，不动记账/记录逻辑）
@@ -1814,7 +2169,7 @@ function getYesterdaySleepRecord() {
 function getSleepCardSelection() {
     const todayStr = getLocalDateString(new Date());
     const napOf = (s) => transactions.filter(tx =>
-        tx.sleepData?.sleepType === 'nap' && tx.type === 'earn' && (Number(tx.amount) || 0) > 0 &&
+        tx.sleepData?.sleepType === 'nap' && tx.type === 'earn' &&
         getSleepEndDateStr(tx) === s
     );
     const todayNaps = napOf(todayStr);
@@ -1824,11 +2179,12 @@ function getSleepCardSelection() {
     return { mode: 'empty' };
 }
 
-// [v9.36.5] 小睡优先：优先"今天结束"的小睡，其次"昨天结束"（仅达标结算 earn；不达标已废弃）
+// [v9.36.5] 小睡优先：优先"今天结束"的小睡，其次"昨天结束"
+// [v9.42.x-nap] 不再按 amount>0 过滤：未达标小睡也产生记录（amount=0），必须显示
 function getYesterdayNapRecords() {
     const todayStr = getLocalDateString(new Date());
     const byEnd = (s) => transactions.filter(tx =>
-        tx.sleepData?.sleepType === 'nap' && tx.type === 'earn' && (Number(tx.amount) || 0) > 0 &&
+        tx.sleepData?.sleepType === 'nap' && tx.type === 'earn' &&
         getSleepEndDateStr(tx) === s
     );
     const todayNaps = byEnd(todayStr);
@@ -1933,7 +2289,10 @@ function renderSleepCardNapBars(napRecords) {
     const durStr = totalMin >= 60
         ? Math.floor(totalMin / 60) + 'h' + (totalMin % 60 ? totalMin % 60 + 'm' : '')
         : totalMin + 'm';
-    const rewardStr = (rewardMin >= 0 ? '+' : '-') + (Math.abs(rewardMin) / 60).toFixed(1) + 'h';
+    // [v9.42.x-nap] 0 金额＝未达标记录（仍要显示），文案改为"未达标"，配色沿用 level-2 天蓝
+    const rewardStr = rewardMin === 0
+        ? '未达标'
+        : (rewardMin >= 0 ? '+' : '-') + (Math.abs(rewardMin) / 60).toFixed(1) + 'h';
     // [v9.36.6] 等级统一判定（与背景渐变 napRewardLevel 一致，0 收益不再落入惩罚色）
     let barLevelClass = 'level-' + napRewardLevel(rewardMin, isPenalty);
 
@@ -1969,8 +2328,8 @@ function renderSleepCardNapBars(napRecords) {
         <div class="sleep-card-bar-reward">${rewardStr}</div>
     </div>
     <div class="sleep-card-axis">
-        <span style="left:calc(28px + (100% - 60px) * ${planStartPct / 100})">${napPlanStartStr}</span>
-        <span style="left:calc(28px + (100% - 60px) * ${planEndPct / 100})">${napPlanEndStr}</span>
+        <span style="left:calc(28px + (100% - 60px) * ${planStartPct / 100})">${formatSettingClockHM(napPlanStartStr)}</span>
+        <span style="left:calc(28px + (100% - 60px) * ${planEndPct / 100})">${formatSettingClockHM(napPlanEndStr)}</span>
     </div>`;
 }
 
@@ -2038,7 +2397,7 @@ function updateSleepCardChart() {
 
     const formatTimeHM = (timestamp) => {
         const d = new Date(timestamp);
-        return d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0');
+        return d.getHours().toString().padStart(2, '0') + '点' + d.getMinutes().toString().padStart(2, '0') + '分';
     };
 
     let html = '';
@@ -2083,8 +2442,8 @@ function updateSleepCardChart() {
         const h = Math.floor(durationMin / 60);
         const m = durationMin % 60;
         const durationStr = m > 0 ? `${h}h${m}m` : `${h}h`;
-        const actualBed = formatTimeHM(barBedMs);
-        const actualWake = formatTimeHM(barWakeMs);
+        const actualBed = formatSleepTimeInputHM(barBedMs);
+        const actualWake = formatSleepTimeInputHM(barWakeMs);
         const reward = record.reward || 0;
         const rewardSign = reward >= 0 ? '+' : '-';
         const rewardH = (Math.abs(reward) / 60).toFixed(1);
@@ -2153,8 +2512,8 @@ function updateSleepCardChart() {
         // 计划时间轴：始终渲染
         // [v9.41.0] 曾试过"有精确数据时整行隐藏并回收空间"，已按用户要求回退——计划时间行保持原样显示
         html += `<div class="sleep-card-axis">`;
-        html += `<span style="left:calc(28px + (100% - 60px) * ${bedtimePercent / 100})">${sleepSettings.plannedBedtime}</span>`;
-        html += `<span style="left:calc(28px + (100% - 60px) * ${waketimePercent / 100})">${sleepSettings.plannedWakeTime}</span>`;
+        html += `<span style="left:calc(28px + (100% - 60px) * ${bedtimePercent / 100})">${formatSettingClockHM(sleepSettings.plannedBedtime)}</span>`;
+        html += `<span style="left:calc(28px + (100% - 60px) * ${waketimePercent / 100})">${formatSettingClockHM(sleepSettings.plannedWakeTime)}</span>`;
         html += `</div>`;
     } else {
         html += `<div class="sleep-card-empty">最近无睡眠记录</div>`;
@@ -2238,9 +2597,10 @@ function showSleepReportModalFromElement(element) {
         const record = JSON.parse(decodeURIComponent(recordData));
         const dateStr = record.date || (record.sleepStartTime ? getSleepCycleDate(record.sleepStartTime) : null);
         if (!dateStr) { showSleepReportModal(record); return; }   // 兜底：极老数据缺归属日
+        // [v9.42.x-nap] 记录与奖励脱钩：未达标小睡也写记录（amount=0），这里只按类型判断
         const napList = (Array.isArray(transactions) ? transactions : []).filter(tx =>
             tx && tx.sleepData && tx.sleepData.sleepType === 'nap' && tx.type === 'earn' &&
-            (Number(tx.amount) || 0) > 0 && getSleepEndDateStr(tx) === dateStr
+            getSleepEndDateStr(tx) === dateStr
         );
         _sleepCardReportCtx = {
             // 重新按归属日取一次：data-record 是序列化的快照，字段可能已过期
@@ -2274,9 +2634,9 @@ function showSleepReportModal(record, footerMode = 'known') {
     const durationMinutes = record.durationMinutes || 
         Math.floor((record.wakeTime - record.sleepStartTime) / 60000);
     
-    const startStr = formatSleepTimeHM(record.sleepStartTime);
-    const wakeStr = formatSleepTimeHM(record.wakeTime);
-    const durationStr = formatSleepDuration(durationMinutes);
+    const startStr = formatSleepTimeInputHM(record.sleepStartTime);
+    const wakeStr = formatSleepTimeInputHM(record.wakeTime);
+    const durationStr = fmtDurCompact(durationMinutes) || '0m';
 
     // [v7.9.8] 计算日期标签（显示具体日期而非固定"昨日"）
     // [v7.13.0] 增加星期显示，格式：今日 · 周一、昨日 · 周日、2月3日 · 周一
@@ -2313,14 +2673,15 @@ function showSleepReportModal(record, footerMode = 'known') {
     const r = result || {};
 
     // 数值格式化工具（局部）
-    // 总分：中文时分形式（如 +1小时15分 / -30分）
+    // 总分：紧凑英文时分（如 +1h15m / -30m）
     function fmtHzm(m) {
-        const neg = m < 0, a = Math.abs(m);
+        const v = Math.round(Number(m) || 0);
+        const neg = v < 0, a = Math.abs(v);
         const h = Math.floor(a / 60), mi = a % 60;
-        let s = h > 0 ? (h + '小时') : '';
-        if (mi > 0 || h === 0) s += mi + '分';
-        if (s === '') s = '0分';
-        return (neg ? '-' : (m > 0 ? '+' : '')) + s;
+        let s = h > 0 ? (h + 'h') : '';
+        if (mi > 0) s += mi + 'm';
+        else if (h === 0) s = '0m';
+        return (neg ? '-' : (v > 0 ? '+' : '')) + s;
     }
     // 时长格式：HhMm（如 7h55m / 8h / 30m）
     function fmtDurCompact(m) {
@@ -2360,17 +2721,19 @@ function showSleepReportModal(record, footerMode = 'known') {
 
     // 项目列去除 emoji，节省空间拓宽内容列；时长容差并入计划列且不换行
     const rowsHtml =
-        rowHtml('入睡', sleepSettings.plannedBedtime, startStr, r.bedtimeReward || 0) +
-        rowHtml('起床', sleepSettings.plannedWakeTime, wakeStr, r.wakeReward || 0) +
+        rowHtml('入睡', formatSettingClockHM(sleepSettings.plannedBedtime), startStr, r.bedtimeReward || 0) +
+        rowHtml('起床', formatSettingClockHM(sleepSettings.plannedWakeTime), wakeStr, r.wakeReward || 0) +
         rowHtml('时长', planDur, actualDur, (r.toleranceBonus > 0 ? r.toleranceBonus : (r.durationReward || 0)), planTol);
 
+    // 列名跟随该条记录的来源：记录 → 「记录」，设备 → 「实际」
+    const actualColName = record.source === 'device' ? '实际' : '记录';
     const tableHtml = `
         <table style="width:100%;border-collapse:collapse;font-size:0.85rem;margin-top:4px;">
             <thead><tr>
                 <th style="text-align:center;color:var(--text-color-light);padding:8px;border-bottom:1px solid var(--text-color-light);white-space:nowrap;">项目</th>
                 <th style="text-align:center;color:var(--text-color-light);padding:8px;border-bottom:1px solid var(--text-color-light);white-space:nowrap;">计划</th>
-                <th style="text-align:center;color:var(--text-color-light);padding:8px;border-bottom:1px solid var(--text-color-light);white-space:nowrap;">实际</th>
-                <th style="text-align:center;color:var(--text-color-light);padding:8px;border-bottom:1px solid var(--text-color-light);white-space:nowrap;">结果</th>
+                <th style="text-align:center;color:var(--text-color-light);padding:8px;border-bottom:1px solid var(--text-color-light);white-space:nowrap;">${actualColName}</th>
+                <th style="text-align:center;color:var(--text-color-light);padding:8px;border-bottom:1px solid var(--text-color-light);white-space:nowrap;">差值</th>
             </tr></thead>
             <tbody>${rowsHtml}</tbody>
         </table>`;
@@ -2443,7 +2806,7 @@ function renderSleepCardReportModal(mode) {
             ${bodyHtml}
             <div style="display:flex; gap:8px; margin-top:16px;">
                 <button class="btn btn-secondary" style="flex:1;" onclick="document.getElementById('sleepReportModal').remove(); showNightSleepDetailModal('${initWeekMode}');">查看最近7日</button>
-                <button class="btn btn-primary" style="flex:1;" onclick="document.getElementById('sleepReportModal').remove(); showSleepSettingsModal();">更改睡眠计划</button>
+                <button class="btn btn-primary" style="flex:1;" onclick="document.getElementById('sleepReportModal').remove(); showSleepSettingsModal();">${mode === 'nap' ? '更改小睡计划' : '更改睡眠计划'}</button>
             </div>
         </div>`;
     document.body.appendChild(modal);
@@ -2476,12 +2839,13 @@ function sleepReportTitleHtml(icon, text, mode) {
 
 // 结算数值工具（与 showSleepReportModal 内同款）
 function sleepCardFmtHzm(m) {
-    const neg = m < 0, a = Math.abs(m);
+    const v = Math.round(Number(m) || 0);
+    const neg = v < 0, a = Math.abs(v);
     const h = Math.floor(a / 60), mi = a % 60;
-    let s = h > 0 ? (h + '小时') : '';
-    if (mi > 0 || h === 0) s += mi + '分';
-    if (s === '') s = '0分';
-    return (neg ? '-' : (m > 0 ? '+' : '')) + s;
+    let s = h > 0 ? (h + 'h') : '';
+    if (mi > 0) s += mi + 'm';
+    else if (h === 0) s = '0m';
+    return (neg ? '-' : (v > 0 ? '+' : '')) + s;
 }
 function sleepCardFmtDurCompact(m) {
     const h = Math.floor(m / 60), mi = m % 60;
@@ -2548,16 +2912,16 @@ function buildSleepCardNapReportHtml() {
     } catch (e) {}
     baseRewardMin = _applySleepCardMult(baseRewardMin, mult);
 
-    const startStr = formatSleepTimeHM(earliestStartMs);
-    const wakeStr = formatSleepTimeHM(latestWakeMs);
+    const startStr = formatSleepTimeInputHM(earliestStartMs);
+    const wakeStr = formatSleepTimeInputHM(latestWakeMs);
     const dateStr = getLocalDateString(new Date(latestWakeMs));
     const dateLabel = sleepCardDateLabel(dateStr, latestWakeMs);
     const actualDur = sleepCardFmtDurCompact(totalMin) || '0m';
     const planDur = sleepCardFmtDurCompact(metTarget) || '30m';
 
     const rowsHtml =
-        sleepCardRowHtml('入睡', sleepSettings.napPlanStart || '12:00', startStr, 0) +
-        sleepCardRowHtml('起床', sleepSettings.napPlanEnd || '14:00', wakeStr, 0) +
+        sleepCardRowHtml('入睡', formatSettingClockHM(sleepSettings.napPlanStart || '12:00'), startStr, 0) +
+        sleepCardRowHtml('起床', formatSettingClockHM(sleepSettings.napPlanEnd || '14:00'), wakeStr, 0) +
         sleepCardRowHtml('时长', planDur, actualDur, baseRewardMin);
 
     const tableHtml = `
@@ -2565,15 +2929,17 @@ function buildSleepCardNapReportHtml() {
             <thead><tr>
                 <th style="text-align:center;color:var(--text-color-light);padding:8px;border-bottom:1px solid var(--text-color-light);white-space:nowrap;">项目</th>
                 <th style="text-align:center;color:var(--text-color-light);padding:8px;border-bottom:1px solid var(--text-color-light);white-space:nowrap;">计划</th>
-                <th style="text-align:center;color:var(--text-color-light);padding:8px;border-bottom:1px solid var(--text-color-light);white-space:nowrap;">实际</th>
-                <th style="text-align:center;color:var(--text-color-light);padding:8px;border-bottom:1px solid var(--text-color-light);white-space:nowrap;">结果</th>
+                <th style="text-align:center;color:var(--text-color-light);padding:8px;border-bottom:1px solid var(--text-color-light);white-space:nowrap;">记录</th>
+                <th style="text-align:center;color:var(--text-color-light);padding:8px;border-bottom:1px solid var(--text-color-light);white-space:nowrap;">差值</th>
             </tr></thead>
             <tbody>${rowsHtml}</tbody>
         </table>`;
 
-    const totalClr = baseRewardMin > 0 ? '#4CAF50' : 'var(--text-color-light)';
+    // [v9.42.x-nap] 有记录但一次都没达标（0 金额）→ 明确显示"未达标"，沿用 level-2 天蓝
+    const napUnmet = baseRewardMin === 0 && totalMin > 0;
+    const totalClr = baseRewardMin > 0 ? '#4CAF50' : (napUnmet ? '#3498db' : 'var(--text-color-light)');
     const totalHtml = `<div style="display:flex;align-items:center;justify-content:center;gap:12px;margin:14px 0 4px;">
-        <span style="font-size:2rem;font-weight:700;color:${totalClr};">${sleepCardFmtHzm(baseRewardMin)}</span>
+        <span style="font-size:2rem;font-weight:700;color:${totalClr};">${napUnmet ? '未达标' : sleepCardFmtHzm(baseRewardMin)}</span>
     </div>`;
 
     return sleepReportTitleHtml('💤', `小睡报告（${dateLabel}）`, 'nap') +
@@ -2620,8 +2986,8 @@ function buildSleepCardNightReportHtml() {
     const durationMinutes = record.durationMinutes ||
         Math.floor((record.wakeTime - record.sleepStartTime) / 60000);
 
-    const startStr = formatSleepTimeHM(record.sleepStartTime);
-    const wakeStr = formatSleepTimeHM(record.wakeTime);
+    const startStr = formatSleepTimeInputHM(record.sleepStartTime);
+    const wakeStr = formatSleepTimeInputHM(record.wakeTime);
 
     const sleepDate = record.date || getSleepCycleDate(record.sleepStartTime);
     const dateLabel = sleepCardDateLabel(sleepDate, record.sleepStartTime);
@@ -2654,8 +3020,8 @@ function buildSleepCardNightReportHtml() {
     const roleRec = tk && tk.record;
     const roleDev = tk && tk.device;
     const hasDual = !!(roleRec && roleDev);
-    // 抬头那行时刻显示的是「计奖那条」；胶囊告诉用户这一条是记录睡眠还是实际睡眠
-    const creditedIsDevice = record.source === 'device';
+    // 抬头那行时刻显示的是「计奖那条」；胶囊与表格深浅色统一以 tk.credited 判定
+    const creditedIsDevice = (tk && tk.credited) ? (tk.credited === roleDev) : (record.source === 'device');
 
     let tableHtml;
     if (hasDual) {
@@ -2663,10 +3029,10 @@ function buildSleepCardNightReportHtml() {
         const devDurMin = roleDev.durationMinutes || Math.round((roleDev.wakeTime - roleDev.startTime) / 60000);
         const rows =
             sleepCardDualRowHtml('入睡',
-                formatSleepTimeHM(roleRec.startTime), formatSleepTimeHM(roleDev.startTime),
+                formatSleepTimeInputHM(roleRec.startTime), formatSleepTimeInputHM(roleDev.startTime),
                 (roleDev.startTime - roleRec.startTime) / 60000, creditedIsDevice) +
             sleepCardDualRowHtml('起床',
-                formatSleepTimeHM(roleRec.wakeTime), formatSleepTimeHM(roleDev.wakeTime),
+                formatSleepTimeInputHM(roleRec.wakeTime), formatSleepTimeInputHM(roleDev.wakeTime),
                 (roleDev.wakeTime - roleRec.wakeTime) / 60000, creditedIsDevice) +
             sleepCardDualRowHtml('时长',
                 sleepCardFmtDurCompact(recDurMin) || '0m', sleepCardFmtDurCompact(devDurMin) || '0m',
@@ -2676,10 +3042,11 @@ function buildSleepCardNightReportHtml() {
         const planDur = sleepCardFmtDurCompact(sleepSettings.targetDurationMinutes) || '8h';
         const actualDur = sleepCardFmtDurCompact(durationMinutes) || '0m';
         const rows =
-            sleepCardRowHtml('入睡', sleepSettings.plannedBedtime, startStr, r.bedtimeReward || 0) +
-            sleepCardRowHtml('起床', sleepSettings.plannedWakeTime, wakeStr, r.wakeReward || 0) +
+            sleepCardRowHtml('入睡', formatSettingClockHM(sleepSettings.plannedBedtime), startStr, r.bedtimeReward || 0) +
+            sleepCardRowHtml('起床', formatSettingClockHM(sleepSettings.plannedWakeTime), wakeStr, r.wakeReward || 0) +
             sleepCardRowHtml('时长', planDur, actualDur, (r.toleranceBonus > 0 ? r.toleranceBonus : (r.durationReward || 0)));
-        tableHtml = sleepCardTableHtml(['项目', '计划', '实际', '结果'], rows);
+        // 列名跟随计奖那条的来源：记录 → 「记录」，设备 → 「实际」
+        tableHtml = sleepCardTableHtml(['项目', '计划', creditedIsDevice ? '实际' : '记录', '差值'], rows);
     }
 
     // 身份胶囊只在"两条并存"时出现 —— 只有一条时没有歧义
@@ -2824,6 +3191,20 @@ function startSleepCountdown() {
     sleepCountdownState.endTime = Date.now() + sleepSettings.countdownSeconds * 1000;
     saveSleepCountdownState(); // [v7.16.2] 持久化
 
+    // [v9.42.x-sync] 修 F：倒计时一开始就把"计划入睡"写进共享状态（云端立即可见）
+    // 进程被杀 / WebView 后台冻结导致倒计时回调不执行时，本机下次启动或另一端在线时，
+    // 仍能按 startAt 补上"已入睡"，且 sessionId 在倒计时阶段就固定 → 双端共享同一会话
+    // 注意：该字段只用于「状态接管」，不含闹钟信息（睡眠同步不覆盖系统闹钟）
+    sleepState.remoteAdopted = false;   // 本机开始新一轮倒计时 → 发起端
+    sleepState.initiatorClientId = clientId;
+    sleepState.pendingSleep = {
+        startAt: sleepCountdownState.endTime,
+        sessionId: __newSleepSessionId(sleepCountdownState.endTime),
+        deviceId: currentDeviceId,
+        createdAt: Date.now()
+    };
+    saveSleepState();
+
     sleepCountdownState.intervalId = setInterval(() => {
         const remaining = getSleepCountdownRemainingSeconds();
         const display = document.getElementById('sleepCountdownDisplay');
@@ -2892,24 +3273,29 @@ function getSleepCountdownSelectedType(baseTimeMs = Date.now()) {
 }
 
 function initSleepCountdownSession() {
-    const defaultNightMode = sleepSettings.nightAlarmMode && sleepSettings.nightAlarmMode !== 'none'
-        ? sleepSettings.nightAlarmMode
-        : 'wakeTime';
     const defaultNapMinutes = Math.max(5, Math.min(240, Number(sleepSettings.napDurationMinutes) || 30));
+    // [sleep-two-row] 时间/时长两行同时显示、双向联动：
+    //   夜间锚定「计划入睡」，时间＝计划起床（默认），时长＝起床−入睡（跨零点按 +24h 计）；
+    //   小睡锚定为会话开始时刻，时长＝达标时长（默认），时间＝锚点+时长。
+    const anchorMs = Date.now();
+    const napAnchorMin = __sleepSnap5(new Date(anchorMs).getHours() * 60 + new Date(anchorMs).getMinutes());
+    const bedMin = __sleepSnap5(__sleepHMToMin(sleepSettings.plannedBedtime, 23 * 60));
+    const wakeMin = __sleepSnap5(__sleepHMToMin(sleepSettings.plannedWakeTime, 7 * 60));
+    let nightTotal = ((wakeMin - bedMin) + 1440) % 1440;
+    if (nightTotal === 0) nightTotal = 480;
+    nightTotal = Math.max(5, Math.min(1435, nightTotal));
     sleepCountdownSession = {
         mode: 'auto', // auto/night/nap
-        napAlarmType: 'duration', // duration/time
+        napAlarmType: 'time',   // 两行常显后，时间行即权威时刻
+        napAnchorMs: anchorMs,
         napDurationMinutes: defaultNapMinutes,
         napDurationHoursPart: Math.floor(defaultNapMinutes / 60),
         napDurationMinutesPart: defaultNapMinutes % 60,
-        napTimeValue: (() => {
-            const t = new Date(Date.now() + (defaultNapMinutes * 60000));
-            return `${t.getHours().toString().padStart(2, '0')}:${t.getMinutes().toString().padStart(2, '0')}`;
-        })(),
-        nightAlarmType: defaultNightMode === 'duration' ? 'duration' : 'time', // duration/time
-        nightDurationHoursPart: Math.floor((Number(sleepSettings.targetDurationMinutes) || 480) / 60),
-        nightDurationMinutesPart: (Number(sleepSettings.targetDurationMinutes) || 480) % 60,
-        nightTimeValue: sleepSettings.plannedWakeTime || '06:45'
+        napTimeValue: __sleepMinToHM(napAnchorMin + defaultNapMinutes),
+        nightAlarmType: 'time',
+        nightDurationHoursPart: Math.floor(nightTotal / 60),
+        nightDurationMinutesPart: nightTotal % 60,
+        nightTimeValue: __sleepMinToHM(bedMin + nightTotal)
     };
     sleepCountdownAlarmEnabled = sleepSettings.sleepAlarmEnabled !== false;
     sleepCountdownSkipAlarm = false;
@@ -2979,9 +3365,9 @@ function getSleepAlarmPlan(baseTimeMs = Date.now()) {
 }
 
 function formatAlarmClockTime(ms) {
-    if (!ms) return '--:--';
+    if (!ms) return '—:—';
     const d = new Date(ms);
-    return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+    return `${d.getHours().toString().padStart(2, '0')}点${d.getMinutes().toString().padStart(2, '0')}分`;
 }
 
 function updateSleepSystemSyncStatus(ok, message, triggerAt = 0, extra = null) {
@@ -3050,7 +3436,7 @@ function showSleepSystemSyncDetailModal() {
     const tips = getSystemAlarmFailureTips(reason);
     const isPermissionIssue = reason === 'missing_set_alarm_permission' || reason === 'skip_ui_exception' || reason === 'with_ui_exception';
     const phaseText = sleepCountdownSystemSyncState.phase === 'cancel' ? '取消系统闹钟' : '同步系统闹钟';
-    const triggerText = sleepCountdownSystemSyncState.triggerAt ? formatAlarmClockTime(sleepCountdownSystemSyncState.triggerAt) : '--:--';
+    const triggerText = sleepCountdownSystemSyncState.triggerAt ? formatAlarmClockTime(sleepCountdownSystemSyncState.triggerAt) : '—:—';
     const errorText = detail.errorMessage || detail.error || '';
 
     showInfoModal(`${phaseText}失败详情`, `
@@ -3230,18 +3616,31 @@ function onSleepSystemAlarmToggle(checked) {
         tryCancelSystemAlarmFromCountdown('sync-toggle-off');
     }
 
-    refreshSleepAlarmInfoPanel(false);
+    // [fix] 不再重建面板：重建会让 checkbox 以最终状态重新创建，滑动过渡直接消失（瞬跳根因）。
+    // 只需就地刷新状态 pill，类名/结构不变，checkbox 自身完成 42×24、18px 行程的 0.18s 过渡。
+    __paintSleepSystemSyncStatus();
 }
 
 function onSleepAlarmEnabledToggle(checked) {
-    // [v7.26.2] 仅更新会话状态，不写入全局 sleepSettings（全局开关已移至睡眠设置页）
+    // 启用闹钟为持久偏好：写入 sleepSettings（随云端设置同步），下次打开弹窗沿用上次选择；
+    // 是否真正排闹钟仍由每次「开始睡眠」时的会话值决定，不影响历史记录与结算。
     sleepCountdownAlarmEnabled = !!checked;
+    sleepSettings.sleepAlarmEnabled = sleepCountdownAlarmEnabled;
+    saveSleepSettings();
 
     if (!sleepCountdownAlarmEnabled && sleepCountdownSystemSyncState?.ok && sleepCountdownSystemSyncState?.triggerAt) {
         tryCancelSystemAlarmFromCountdown('master-off');
     }
 
-    refreshSleepAlarmInfoPanel(false);
+    // 系统闹钟组随启用状态就地显隐（不重建 DOM，保留展开/收起过渡；关闭时不占位）
+    document.querySelectorAll('#sleepAlarmInfoSection .sleep-alarm-head-right').forEach(el => {
+        el.style.display = sleepCountdownAlarmEnabled ? '' : 'none';
+    });
+
+    // 轻量展开/收起：不重建 DOM，只切换 .is-open 触发 CSS 过渡
+    if (!__toggleSleepAlarmExpand(sleepCountdownAlarmEnabled)) {
+        refreshSleepAlarmInfoPanel(false);
+    }
 }
 
 function onSleepSkipAlarmToggle(checked) {
@@ -3260,28 +3659,12 @@ function setSleepCountdownMode(mode) {
     refreshSleepAlarmInfoPanel(false);
 }
 
-function setSleepNapAlarmType(type) {
-    if (!sleepCountdownSession) return;
-    sleepCountdownSession.napAlarmType = type;
-    refreshSleepAlarmInfoPanel(false);
-}
+// [sleep-two-row] 时间/时长两行常显，不再有「按时间 / 按时长」模式切换
 
-function setSleepNightAlarmType(type) {
-    if (!sleepCountdownSession) return;
-    sleepCountdownSession.nightAlarmType = type;
-    refreshSleepAlarmInfoPanel(false);
-}
-
-function setSleepNapDurationFromInput(val) {
-    if (!sleepCountdownSession) return;
-    const total = Math.max(5, Math.min(240, parseInt(val, 10) || 30));
-    sleepCountdownSession.napDurationMinutes = total;
-    sleepCountdownSession.napDurationHoursPart = Math.floor(total / 60);
-    sleepCountdownSession.napDurationMinutesPart = total % 60;
-    refreshSleepAlarmInfoPanel(false);
-}
-
-function setSleepNapDurationHoursFromInput(val) {
+// [sleep-duration-wheel] 核心归位：只改会话值、不重建面板
+// 滚轮逐格调用时若走 refreshSleepAlarmInfoPanel 会 innerHTML 重建 → 长按中的指针元素被销毁。
+// 因此把「算值」与「重绘面板」拆开，滚轮只调用 __sleepXxxApplyXxx + 就地更新数字/预计时间。
+function __sleepNapApplyHours(val) {
     if (!sleepCountdownSession) return;
     const nextH = Math.max(0, Math.min(4, parseInt(val, 10) || 0));
     const nextM = Math.max(0, Math.min(59, parseInt(sleepCountdownSession.napDurationMinutesPart, 10) || 0));
@@ -3289,10 +3672,9 @@ function setSleepNapDurationHoursFromInput(val) {
     sleepCountdownSession.napDurationMinutes = total;
     sleepCountdownSession.napDurationHoursPart = Math.floor(total / 60);
     sleepCountdownSession.napDurationMinutesPart = total % 60;
-    refreshSleepAlarmInfoPanel(false);
 }
 
-function setSleepNapDurationMinutesFromInput(val) {
+function __sleepNapApplyMinutes(val) {
     if (!sleepCountdownSession) return;
     const nextH = Math.max(0, Math.min(4, parseInt(sleepCountdownSession.napDurationHoursPart, 10) || 0));
     const nextM = Math.max(0, Math.min(59, parseInt(val, 10) || 0));
@@ -3300,31 +3682,107 @@ function setSleepNapDurationMinutesFromInput(val) {
     sleepCountdownSession.napDurationMinutes = total;
     sleepCountdownSession.napDurationHoursPart = Math.floor(total / 60);
     sleepCountdownSession.napDurationMinutesPart = total % 60;
-    refreshSleepAlarmInfoPanel(false);
 }
 
-function setSleepNapTimeFromInput(val) {
-    if (!sleepCountdownSession) return;
-    sleepCountdownSession.napTimeValue = val || sleepCountdownSession.napTimeValue;
-    refreshSleepAlarmInfoPanel(false);
-}
-
-function setSleepNightTimeFromInput(val) {
-    if (!sleepCountdownSession) return;
-    sleepCountdownSession.nightTimeValue = val || sleepCountdownSession.nightTimeValue;
-    refreshSleepAlarmInfoPanel(false);
-}
-
-function setSleepNightDurationHoursFromInput(val) {
+function __sleepNightApplyHours(val) {
     if (!sleepCountdownSession) return;
     sleepCountdownSession.nightDurationHoursPart = Math.max(0, Math.min(23, parseInt(val, 10) || 0));
-    refreshSleepAlarmInfoPanel(false);
 }
 
-function setSleepNightDurationMinutesFromInput(val) {
+function __sleepNightApplyMinutes(val) {
     if (!sleepCountdownSession) return;
     sleepCountdownSession.nightDurationMinutesPart = Math.max(0, Math.min(59, parseInt(val, 10) || 0));
-    refreshSleepAlarmInfoPanel(false);
+}
+
+// [sleep-two-row] 时间 ⇄ 时长 双向联动（唯一换算入口，滚轮与键盘都走这里）
+function __sleepHMToMin(text, fallback) {
+    const mt = /^(\d{1,2}):(\d{1,2})/.exec(String(text || ''));
+    if (!mt) return fallback;
+    const h = Math.max(0, Math.min(23, parseInt(mt[1], 10) || 0));
+    const m = Math.max(0, Math.min(59, parseInt(mt[2], 10) || 0));
+    return h * 60 + m;
+}
+function __sleepMinToHM(mins) {
+    const v = ((Math.round(mins) % 1440) + 1440) % 1440;
+    const h = Math.floor(v / 60);
+    const m = v % 60;
+    const pad2 = (n) => (n < 10 ? '0' + n : String(n));
+    return pad2(h) + ':' + pad2(m);
+}
+// 统一对齐到 5 分钟档（与两行滚轮的分钟步长一致）
+function __sleepSnap5(mins) { return Math.round(mins / 5) * 5; }
+// 夜间锚点＝计划入睡；小睡锚点＝会话开始时刻（分钟数）
+function __sleepAnchorMin(scene) {
+    if (scene === 'nap') {
+        const t = new Date((sleepCountdownSession && sleepCountdownSession.napAnchorMs) || Date.now());
+        return __sleepSnap5(t.getHours() * 60 + t.getMinutes());
+    }
+    return __sleepSnap5(__sleepHMToMin(sleepSettings.plannedBedtime, 23 * 60));
+}
+// 改时间 → 反算时长（含跨零点）；小睡 5–240 分钟，夜间 0–1435 分钟
+function __sleepSyncDurationFromTime(scene) {
+    if (!sleepCountdownSession) return;
+    const anchor = __sleepAnchorMin(scene);
+    const t = __sleepHMToMin(__sleepClockParts(scene).text, anchor);
+    let diff = ((t - anchor) % 1440 + 1440) % 1440;
+    if (scene === 'nap') {
+        diff = Math.max(5, Math.min(240, diff));
+        if (__sleepMinToHM(anchor + diff) !== __sleepClockParts(scene).text) {
+            sleepCountdownSession.napTimeValue = __sleepMinToHM(anchor + diff);
+        }
+        sleepCountdownSession.napDurationMinutes = diff;
+        sleepCountdownSession.napDurationHoursPart = Math.floor(diff / 60);
+        sleepCountdownSession.napDurationMinutesPart = diff % 60;
+    } else {
+        diff = Math.max(0, Math.min(1435, diff));
+        if (__sleepMinToHM(anchor + diff) !== __sleepClockParts(scene).text) {
+            sleepCountdownSession.nightTimeValue = __sleepMinToHM(anchor + diff);
+        }
+        sleepCountdownSession.nightDurationHoursPart = Math.floor(diff / 60);
+        sleepCountdownSession.nightDurationMinutesPart = diff % 60;
+    }
+}
+// 改时长 → 平移时间（锚点 + 时长）
+function __sleepSyncTimeFromDuration(scene, totalMin) {
+    if (!sleepCountdownSession) return;
+    const anchor = __sleepAnchorMin(scene);
+    const text = __sleepMinToHM(anchor + totalMin);
+    if (scene === 'nap') sleepCountdownSession.napTimeValue = text;
+    else sleepCountdownSession.nightTimeValue = text;
+}
+
+// 系统闹钟同步状态文案（唯一判定；未同步不显示）
+function __sleepSystemSyncStatusText() {
+    const supported = isSystemAlarmSyncSupported() && window.Android?.canSetSystemAlarm && window.Android.canSetSystemAlarm();
+    if (!supported) return '不可用';
+    if (!sleepCountdownSyncSystemAlarm) return '';
+    if (sleepCountdownSystemSyncState?.ok) return '已同步';
+    if (sleepCountdownSystemSyncState?.detailResult) return '失败';
+    return '';
+}
+// 就地刷新状态 pill（不重建 DOM，保住开关的滑动过渡）
+function __paintSleepSystemSyncStatus() {
+    const text = __sleepSystemSyncStatusText();
+    document.querySelectorAll('#sleepAlarmInfoSection .sleep-alarm-status').forEach(el => {
+        el.textContent = text;
+        el.className = 'sleep-alarm-status' + (text === '已同步' ? ' ok' : (text === '失败' ? ' fail' : ''));
+        el.style.display = text ? '' : 'none';
+    });
+    // 「查看失败详情」同属状态区：就地显隐，避免为了它重建面板而丢掉开关过渡
+    const showDetail = !sleepCountdownSystemSyncState?.ok && !!sleepCountdownSystemSyncState?.detailResult;
+    document.querySelectorAll('#sleepAlarmInfoSection .sleep-alarm-detail-btn').forEach(el => {
+        el.style.display = showDetail ? '' : 'none';
+    });
+}
+
+// [sleep-duration-wheel] 「按时间」模式：把 "HH:MM" 拆成小时/分钟数字（缺省 06:45）
+function __sleepClockParts(scene) {
+    const raw = (sleepCountdownSession && (scene === 'nap' ? sleepCountdownSession.napTimeValue : sleepCountdownSession.nightTimeValue)) || '06:45';
+    const mt = /^(\d{1,2}):(\d{1,2})/.exec(String(raw));
+    const h = mt ? Math.max(0, Math.min(23, parseInt(mt[1], 10) || 0)) : 6;
+    const m = mt ? Math.max(0, Math.min(59, parseInt(mt[2], 10) || 0)) : 45;
+    const pad2 = (n) => (n < 10 ? '0' + n : String(n));
+    return { h: h, m: m, text: pad2(h) + ':' + pad2(m) };
 }
 
 function buildAlarmInfoHtml() {
@@ -3332,14 +3790,8 @@ function buildAlarmInfoHtml() {
     const selectedType = plan.selectedType;
     const supportsSystemSync = isSystemAlarmSyncSupported() && window.Android?.canSetSystemAlarm && window.Android.canSetSystemAlarm();
     const alarmEnabledChecked = sleepCountdownAlarmEnabled;
-    const defaultSyncChecked = sleepSettings.autoSyncSystemAlarm !== false;
-    const systemSyncShortStatus = (() => {
-        if (!supportsSystemSync) return '不可用';
-        if (!defaultSyncChecked) return '关闭';
-        if (sleepCountdownSystemSyncState?.ok) return '已同步';
-        if (sleepCountdownSystemSyncState?.detailResult) return '失败';
-        return '未同步';
-    })();
+    const systemSyncChecked = sleepCountdownSyncSystemAlarm;
+    const systemSyncShortStatus = __sleepSystemSyncStatusText();
 
     const modeBtns = `
         <div style="display:flex; border:1px solid var(--border-color); border-radius:10px; overflow:hidden; margin:0;">
@@ -3348,89 +3800,90 @@ function buildAlarmInfoHtml() {
         </div>
     `;
 
-    const napPreviewAt = sleepCountdownSession.napAlarmType === 'time'
-        ? getNextTriggerFromClockTime(sleepCountdownSession.napTimeValue, Date.now())
-        : Date.now() + getSleepNapDurationMinutesFromSession() * 60000;
+    // 闹钟区：
+    //   ① 「启用闹钟」+ 开关贴左成组；「设置系统闹钟」+ 开关同行右对齐（启用时才渲染）；
+    //   ② 「设置系统闹钟」只在启用闹钟后出现，关闭时不进 DOM、不留空位，行高由「启用闹钟」撑住；
+    //   ③ 展开/收起只切换 .is-open，由 CSS grid-template-rows 过渡 + 内容 opacity/translateY 完成，
+    //      不重建 DOM、不逐帧改高度（见 __toggleSleepAlarmExpand）；
+    //   ④ 小睡/夜间共用同一个生成器，改一处两支同时生效。
+    //   ⑤ [sleep-two-row] 时间、时长两行常显并双向联动；时间行已展示具体时刻，不再单列「预计」。
 
-    const nightPreviewAt = sleepCountdownSession.nightAlarmType === 'time'
-        ? getNextTriggerFromClockTime(sleepCountdownSession.nightTimeValue, Date.now())
-        : (() => {
-            const h = Math.max(0, parseInt(sleepCountdownSession.nightDurationHoursPart, 10) || 0);
-            const m = Math.max(0, Math.min(59, parseInt(sleepCountdownSession.nightDurationMinutesPart, 10) || 0));
-            const totalMinutes = Math.max(30, h * 60 + m);
-            return Date.now() + totalMinutes * 60000;
-        })();
+    // 统一开关渲染（纯 CSS 开关，沿用 .sleep-alarm-toggle 令牌配色）
+    const switchHtml = (checked, disabled, onchange, ariaLabel) => `
+        <span class="sleep-alarm-toggle">
+            <input type="checkbox" aria-label="${ariaLabel}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} onchange="${onchange}">
+            <span class="sleep-alarm-toggle-track"></span>
+        </span>`;
 
-    const napControls = `
-        <div style="margin:8px 0 10px; padding:10px; border-radius:8px; background: rgba(var(--color-primary-rgb), 0.05); ${selectedType === 'nap' ? '' : 'display:none;'}">
-            <div style="font-weight:600; margin-bottom:8px;">小睡闹钟</div>
-            <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:6px; margin-bottom:8px;">
-                <button type="button" class="btn" style="padding:6px 0; border:${sleepCountdownSession.napAlarmType === 'time' ? '1px solid var(--color-primary)' : '1px solid var(--border-color)'}; background:${sleepCountdownSession.napAlarmType === 'time' ? 'rgba(var(--color-primary-rgb), 0.12)' : 'transparent'};" onclick="setSleepNapAlarmType('time')">按时间</button>
-                <button type="button" class="btn" style="padding:6px 0; border:${sleepCountdownSession.napAlarmType === 'duration' ? '1px solid var(--color-primary)' : '1px solid var(--border-color)'}; background:${sleepCountdownSession.napAlarmType === 'duration' ? 'rgba(var(--color-primary-rgb), 0.12)' : 'transparent'};" onclick="setSleepNapAlarmType('duration')">按时长</button>
-            </div>
-            <div style="display:flex; align-items:center; gap:8px; margin-top:4px;">
-                <div style="flex:0 0 46%;">
-                    <div style="font-size:0.78rem; color:var(--text-color-light); margin-bottom:4px;">${sleepCountdownSession.napAlarmType === 'time' ? '闹钟时间' : '时长（小时/分）'}</div>
-                    ${sleepCountdownSession.napAlarmType === 'time'
-                        ? `<input type="time" value="${sleepCountdownSession.napTimeValue}" onchange="setSleepNapTimeFromInput(this.value)" style="width:100%; height:34px; box-sizing:border-box; padding:4px 8px; border:1px solid var(--border-color); border-radius:8px; background:var(--card-bg); color:var(--text-color);">`
-                        : `<div style="display:flex; align-items:center; gap:4px; white-space:nowrap;"><input type="number" min="0" max="4" value="${sleepCountdownSession.napDurationHoursPart}" onchange="setSleepNapDurationHoursFromInput(this.value)" style="width:42%; height:34px; box-sizing:border-box; padding:4px 8px; border:1px solid var(--border-color); border-radius:8px; background:var(--card-bg); color:var(--text-color);"><span style="display:inline-block; white-space:nowrap; writing-mode:horizontal-tb; font-size:0.78rem; color:var(--text-color-light);">小时</span><input type="number" min="0" max="59" value="${sleepCountdownSession.napDurationMinutesPart}" onchange="setSleepNapDurationMinutesFromInput(this.value)" style="width:42%; height:34px; box-sizing:border-box; padding:4px 8px; border:1px solid var(--border-color); border-radius:8px; background:var(--card-bg); color:var(--text-color);"><span style="display:inline-block; white-space:nowrap; writing-mode:horizontal-tb; font-size:0.78rem; color:var(--text-color-light);">分</span></div>`
-                    }
-                </div>
-                <div style="flex:1; font-size:0.8rem; color:var(--text-color-light); text-align:right; padding-top:18px;">预计响起 ${formatAlarmClockTime(napPreviewAt)}</div>
-            </div>
-        </div>
-    `;
-
-    const nightControls = `
-        <div style="margin:8px 0 10px; padding:10px; border-radius:8px; background: rgba(var(--color-primary-rgb), 0.05); ${selectedType === 'night' ? '' : 'display:none;'}">
-            <div style="font-weight:600; margin-bottom:8px;">夜间闹钟</div>
-            <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:6px; margin-bottom:8px;">
-                <button type="button" class="btn" style="padding:6px 0; border:${sleepCountdownSession.nightAlarmType === 'time' ? '1px solid var(--color-primary)' : '1px solid var(--border-color)'}; background:${sleepCountdownSession.nightAlarmType === 'time' ? 'rgba(var(--color-primary-rgb), 0.12)' : 'transparent'};" onclick="setSleepNightAlarmType('time')">按时间</button>
-                <button type="button" class="btn" style="padding:6px 0; border:${sleepCountdownSession.nightAlarmType === 'duration' ? '1px solid var(--color-primary)' : '1px solid var(--border-color)'}; background:${sleepCountdownSession.nightAlarmType === 'duration' ? 'rgba(var(--color-primary-rgb), 0.12)' : 'transparent'};" onclick="setSleepNightAlarmType('duration')">按时长</button>
-            </div>
-            <div style="display:flex; align-items:center; gap:8px; margin-top:4px;">
-                <div style="flex:0 0 46%;">
-                    <div style="font-size:0.78rem; color:var(--text-color-light); margin-bottom:4px;">${sleepCountdownSession.nightAlarmType === 'time' ? '闹钟时间' : '时长（小时/分）'}</div>
-                    ${sleepCountdownSession.nightAlarmType === 'time'
-                        ? `<input type="time" value="${sleepCountdownSession.nightTimeValue}" onchange="setSleepNightTimeFromInput(this.value)" style="width:100%; height:34px; box-sizing:border-box; padding:4px 8px; border:1px solid var(--border-color); border-radius:8px; background:var(--card-bg); color:var(--text-color);">`
-                        : `<div style="display:flex; align-items:center; gap:4px; white-space:nowrap;"><input type="number" min="0" max="23" value="${sleepCountdownSession.nightDurationHoursPart}" onchange="setSleepNightDurationHoursFromInput(this.value)" style="width:42%; height:34px; box-sizing:border-box; padding:4px 8px; border:1px solid var(--border-color); border-radius:8px; background:var(--card-bg); color:var(--text-color);"><span style="display:inline-block; white-space:nowrap; writing-mode:horizontal-tb; font-size:0.78rem; color:var(--text-color-light);">小时</span><input type="number" min="0" max="59" value="${sleepCountdownSession.nightDurationMinutesPart}" onchange="setSleepNightDurationMinutesFromInput(this.value)" style="width:42%; height:34px; box-sizing:border-box; padding:4px 8px; border:1px solid var(--border-color); border-radius:8px; background:var(--card-bg); color:var(--text-color);"><span style="display:inline-block; white-space:nowrap; writing-mode:horizontal-tb; font-size:0.78rem; color:var(--text-color-light);">分</span></div>`
-                    }
-                </div>
-                <div style="flex:1; font-size:0.8rem; color:var(--text-color-light); text-align:right; padding-top:18px;">预计响起 ${formatAlarmClockTime(nightPreviewAt)}</div>
-            </div>
-        </div>
-    `;
-
-    const compactControls = `
-        <div style="margin-top:8px; padding:8px; border:1px solid var(--border-color); border-radius:8px; background:rgba(var(--color-primary-rgb), 0.03);">
-            <div style="display:flex; gap:16px;">
-                <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:0.8rem; color:var(--text-color);">
-                    <input type="checkbox" ${alarmEnabledChecked ? 'checked' : ''} onchange="onSleepAlarmEnabledToggle(this.checked)" style="width: 15px; height: 15px; accent-color: var(--color-primary);">
-                    本次启用闹钟
+    // 系统闹钟开关：与「启用闹钟」同一行、右对齐；关闭时整体不参与渲染（display:none，不占位）
+    const systemHeadHtml = () => `
+            <div class="sleep-alarm-head-right"${alarmEnabledChecked ? '' : ' style="display:none;"'}>
+                <label class="sleep-alarm-switch${supportsSystemSync ? '' : ' is-disabled'}">
+                    <span class="sleep-alarm-switch-text">设置系统闹钟</span>
+                    ${switchHtml(systemSyncChecked, !supportsSystemSync, 'onSleepSystemAlarmToggle(this.checked)', '设置系统闹钟')}
                 </label>
-                <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:0.8rem; color:var(--text-color); ${supportsSystemSync ? '' : 'opacity:0.6; cursor:not-allowed;'}">
-                    <input type="checkbox" id="sleepSystemAlarmToggle" ${defaultSyncChecked ? 'checked' : ''} ${supportsSystemSync ? '' : 'disabled'} onchange="onSleepSystemAlarmToggle(this.checked)" style="width: 15px; height: 15px; accent-color: var(--color-primary);">
-                    <span style="display:inline-block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">设置系统闹钟</span>
-                </label>
-            </div>
-        </div>
-    `;
+                <span class="sleep-alarm-status${systemSyncShortStatus === '已同步' ? ' ok' : (systemSyncShortStatus === '失败' ? ' fail' : '')}"${systemSyncShortStatus ? '' : ' style="display:none;"'}>${systemSyncShortStatus}</span>
+            </div>`;
 
-    // [v9.39.1] 「本次睡眠模式」与「小睡/夜间闹钟」采用同样的浅色圆角面板容器，观感统一
-    const modePanel = `
-        <div style="margin:8px 0 10px; padding:10px; border-radius:8px; background: rgba(var(--color-primary-rgb), 0.05);">
-            <div style="font-weight:600; margin-bottom:8px;">本次睡眠模式</div>
+    const buildAlarmPanel = (kind) => {
+        const isNap = kind === 'nap';
+        const hPart = isNap ? sleepCountdownSession.napDurationHoursPart : sleepCountdownSession.nightDurationHoursPart;
+        const mPart = isNap ? sleepCountdownSession.napDurationMinutesPart : sleepCountdownSession.nightDurationMinutesPart;
+        // [sleep-grid] 两行两列：第一行「时间 / 时长」列标题，第二行两组长按数字，
+        //   数字组直接作为 grid 子项放在各自标题正下方，两行共用同一组列宽（1fr 1fr）。
+        const clock = __sleepClockParts(kind);
+        const pad2 = (n) => (n < 10 ? '0' + n : String(n));
+        const timeHtml = `<div class="sleep-alarm-time sdp-field" data-sdp-scene="${kind}" data-sdp-mode="time">
+                    <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="${isNap ? '小睡' : '夜间'}闹钟小时，长按选择">${pad2(clock.h)}</span></span>
+                    <span class="sleep-alarm-sep">:</span>
+                    <span class="sdp-box"><span class="sdp-num" data-sdp-unit="m" role="button" tabindex="0" aria-label="${isNap ? '小睡' : '夜间'}闹钟分钟，长按选择">${pad2(clock.m)}</span></span>
+                </div>`;
+        const durationHtml = `<div class="sleep-alarm-duration sdp-field" data-sdp-scene="${kind}" data-sdp-mode="duration">
+                    <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="${isNap ? '小睡' : '夜间'}时长小时，长按选择">${hPart}</span></span>
+                    <span class="sleep-alarm-unit">小时</span>
+                    <span class="sdp-box"><span class="sdp-num" data-sdp-unit="m" role="button" tabindex="0" aria-label="${isNap ? '小睡' : '夜间'}时长分钟，长按选择">${mPart}</span></span>
+                    <span class="sleep-alarm-unit">分钟</span>
+                </div>`;
+
+        return `
+        <div class="sleep-alarm-panel" style="${selectedType === kind ? '' : 'display:none;'}">
+            <div class="sleep-alarm-head">
+                <div class="sleep-alarm-head-group">
+                    <span class="sleep-alarm-mode-label">启用闹钟</span>
+                    ${switchHtml(alarmEnabledChecked, false, 'onSleepAlarmEnabledToggle(this.checked)', '启用闹钟')}
+                </div>
+                ${systemHeadHtml()}
+            </div>
+            <div class="sleep-alarm-expand${alarmEnabledChecked ? ' is-open' : ''}" aria-hidden="${alarmEnabledChecked ? 'false' : 'true'}">
+                <div class="sleep-alarm-expand-inner">
+                    <div class="sleep-alarm-config">
+                        <span class="sleep-alarm-col-head">时间</span>
+                        <span class="sleep-alarm-col-head">时长</span>
+                        ${timeHtml}
+                        ${durationHtml}
+                    </div>
+                </div>
+            </div>
+        </div>`;
+    };
+
+    // 「本次睡眠模式」与「启用闹钟」为同组内的两段小标题（同一套字号/颜色/间距），
+    // 两者与配置区共用一个组合区块（单一底色/圆角）。
+    const modeRow = `
+        <div class="sleep-alarm-mode">
+            <div class="sleep-alarm-mode-label">本次睡眠模式</div>
             ${modeBtns}
         </div>
     `;
 
     return `
         <div style="margin-bottom: 12px; text-align:left;">
-            ${modePanel}
-            ${napControls}
-            ${nightControls}
-            ${compactControls}
-            ${!sleepCountdownSystemSyncState.ok && sleepCountdownSystemSyncState.detailResult ? `<button type="button" class="btn btn-secondary" style="width:100%; margin-top:6px;" onclick="showSleepSystemSyncDetailModal()">查看失败详情</button>` : ''}
+            <div class="sleep-alarm-group">
+                ${modeRow}
+                ${buildAlarmPanel('nap')}
+                ${buildAlarmPanel('night')}
+            </div>
+            <button type="button" class="btn btn-secondary sleep-alarm-detail-btn" style="width:100%; margin-top:6px;${(!sleepCountdownSystemSyncState.ok && sleepCountdownSystemSyncState.detailResult) ? '' : 'display:none;'}" onclick="showSleepSystemSyncDetailModal()">查看失败详情</button>
         </div>
     `;
 }
@@ -3438,10 +3891,35 @@ function buildAlarmInfoHtml() {
 function refreshSleepAlarmInfoPanel(autoSync = false) {
     const host = document.getElementById('sleepAlarmInfoSection');
     if (!host) return;
+    __sdpAbort();                       // 面板整体重建前，先安全掐断可能正在进行的数字展开
     host.innerHTML = buildAlarmInfoHtml();
+    __sdpBindDigits(host);              // 重建后重新绑定长按（DOM 已被替换）
     if (autoSync && sleepCountdownAlarmEnabled && sleepCountdownSyncSystemAlarm && !sleepCountdownSkipAlarm) {
         trySyncSystemAlarmFromCountdown('auto-refresh');
     }
+}
+
+// [v9.42.x-alarm-ui4] 轻量展开/收起：
+//   不再重建 DOM、也不逐帧改卡片高度——只切换 .is-open，让 grid-template-rows 0fr↔1fr 过渡；
+//   内容只做 opacity / translateY（合成层），过渡期间临时关掉该弹窗的 backdrop-filter，
+//   避免每帧重新模糊整块毛玻璃。其它弹窗与卡片不受影响。
+let __sleepAlarmExpandTimer = 0;
+function __toggleSleepAlarmExpand(enabled) {
+    const host = document.getElementById('sleepAlarmInfoSection');
+    if (!host) return false;
+    const expands = host.querySelectorAll('.sleep-alarm-expand');
+    if (!expands.length) return false;
+    const card = host.closest('.modal-content');
+    if (card) {
+        card.classList.add('is-alarm-animating');
+        clearTimeout(__sleepAlarmExpandTimer);
+        __sleepAlarmExpandTimer = setTimeout(() => card.classList.remove('is-alarm-animating'), 240);
+    }
+    expands.forEach(el => {
+        el.classList.toggle('is-open', !!enabled);
+        el.setAttribute('aria-hidden', enabled ? 'false' : 'true');
+    });
+    return true;
 }
 
 function showSleepCountdownModal() {
@@ -3484,11 +3962,17 @@ function cancelSleepCountdown() {
         tryCancelSystemAlarmFromCountdown('user-cancel-countdown');
     }
     sleepCountdownSession = null;
+    // [v9.42.x-sync] 取消倒计时必须撤回云端"计划入睡"（否则另一端会按 startAt 误接管，F/G 失败模式 1）
+    if (sleepState.pendingSleep) {
+        sleepState.pendingSleep = null;
+        saveSleepState();
+    }
     closeSleepCountdownModal();
 }
 
 // 关闭入睡倒计时弹窗
 function closeSleepCountdownModal() {
+    __sdpAbort();                       // 弹窗销毁前收起数字层，避免残留
     const modal = document.getElementById('sleepCountdownModal');
     if (modal) {
         modal.remove();
@@ -3524,13 +4008,26 @@ function startSleepRecording() {
         try { countdownEndTime = JSON.parse(persistedCountdown).endTime || 0; } catch(e) {}
     }
     sleepState.sleepStartTime = countdownEndTime > 0 ? countdownEndTime : getCurrentUTCTimestamp();
+    // [v9.42.x-sync] 本机亲自开始睡眠 → 发起端，恢复发声与本地闹钟
+    sleepState.remoteAdopted = false;
+    sleepState.initiatorClientId = clientId;
+    // [v9.42.x-sync] 每次入睡沿用倒计时阶段生成的会话号（C/D）：
+    // 倒计时开始时已通过 pendingSleep 把该会话号传播给另一端，双端因此共享同一会话
+    const pendingAtStart = sleepState.pendingSleep;
+    sleepState.sessionId = (pendingAtStart && pendingAtStart.sessionId)
+        ? pendingAtStart.sessionId
+        : __newSleepSessionId(sleepState.sleepStartTime);
+    sleepState.pendingSleep = null;
     sleepState.unlockCount = 0;
     sleepState.lastUnlockTime = null;
     saveSleepState();
     updateSleepCard();
     
     // [v9.41.2 通知格式改造] 时间点=入睡时刻（倒计时结束或当下），与记录睡眠同一来源
-    showNotification('😴 开始睡眠', `${formatNotifyClock(sleepState.sleepStartTime)} 开始`, 'task');
+    // [v9.42.x-sync] 非发起端不发声（本函数只在本机亲自开始时执行，此处为防御性判定）
+    if (!__isRemoteSleepSession()) {
+        showNotification('😴 开始睡眠', `${formatNotifyClock(sleepState.sleepStartTime)} 开始`, 'task');
+    }
     
     // [v9.36.4] 行为工坊：用户自定义「开始睡眠」时触发剧本（默认无动作，不打扰现有逻辑）
     if (window.TimeBot && typeof window.TimeBot.fireScene === 'function') {
@@ -3697,7 +4194,10 @@ function cancelSleep() {
     }
     
     updateSleepCard();
-    showNotification('❌ 睡眠已取消', '可随时重新开始', 'task');
+    // [v9.42.x-sync] 非发起端不发声（即使在本机手动取消，也只是同步状态，不响提示音）
+    if (!__isRemoteSleepSession()) {
+        showNotification('❌ 睡眠已取消', '可随时重新开始', 'task');
+    }
 }
 
 // [v7.7.0] 切换小睡功能开关
@@ -3782,7 +4282,7 @@ async function endUnifiedSleep() {
     }
     
     // [v7.16.1] 直接按检测类型结算，不再弹出确认弹窗
-    await doSleepSettlement(startTime, wakeTime, sleepDurationMinutes, detectedType);
+    await doSleepSettlement(startTime, wakeTime, sleepDurationMinutes, detectedType, sleepState.sessionId || null);
 }
 
 // [v7.16.0] 显示睡眠结算确认弹窗
@@ -3791,7 +4291,7 @@ function showSleepSettlementModal(startTime, wakeTime, durationMinutes, detected
     const wakeStr = formatSleepTimeHM(wakeTime);
     const hours = Math.floor(durationMinutes / 60);
     const mins = durationMinutes % 60;
-    const durationText = hours > 0 ? `${hours}小时${mins > 0 ? mins + '分' : ''}` : `${mins}分钟`;
+    const durationText = hours > 0 ? `${hours}小时${mins > 0 ? mins + '分钟' : ''}` : `${mins}分钟`;
     
     // 预计算两种方案的结果
     const nightResult = calculateSleepReward(startTime, wakeTime);
@@ -3842,6 +4342,8 @@ function showSleepSettlementModal(startTime, wakeTime, durationMinutes, detected
     modal.dataset.wakeTime = wakeTime;
     modal.dataset.durationMinutes = durationMinutes;
     modal.dataset.selectedType = detectedType;
+    // [v9.42.x-sync] 结算弹窗期间会话号可能被云端结束事件覆盖，这里固化当时的会话号
+    modal.dataset.sessionId = sleepState.sessionId || '';
     modal.dataset.nightReward = JSON.stringify(nightResult);
     modal.dataset.napReward = napReward;
     
@@ -3886,24 +4388,50 @@ async function confirmSleepSettlement() {
     const wakeTime = Number(modal.dataset.wakeTime);
     const durationMinutes = Number(modal.dataset.durationMinutes);
     const selectedType = modal.dataset.selectedType;
+    const sessionId = modal.dataset.sessionId || null;
     
     modal.remove();
-    await doSleepSettlement(startTime, wakeTime, durationMinutes, selectedType);
+    await doSleepSettlement(startTime, wakeTime, durationMinutes, selectedType, sessionId);
 }
 
 // [v7.16.1] 实际执行睡眠结算（直接调用或从弹窗确认调用）
 // [v7.32.0] 重构：添加睡眠历史记录保存
-async function doSleepSettlement(startTime, wakeTime, durationMinutes, selectedType) {
+// [v9.42.x-sync] 幂等结算（C/D）：
+//   - settleSessionId = 本次结算的会话号（来自 sleepState.sessionId / 云端传播 / 结算弹窗快照）
+//   - 交易 id 固定为 `slp_<sessionId>` → 云端 addTransaction 按 txId 幂等，双端并发结束只落一条
+//   - 进入前先查本地台账/交易反查，已结算则只收敛状态、不建记录、不二次奖惩
+async function doSleepSettlement(startTime, wakeTime, durationMinutes, selectedType, settleSessionId) {
+    // [v9.42.x-sync] 会话键：优先显式传入；否则本机当前会话；再否则用入睡时刻生成确定性的兼容键
+    const sessionKey = settleSessionId || sleepState.sessionId || ('legacy-' + (Number(startTime) || 0));
+    if (__isSleepSessionSettled(sessionKey)) {
+        console.log('[doSleepSettlement] 该会话已结算，跳过重复结算:', sessionKey);
+        sleepState.isSleeping = false;
+        sleepState.sleepStartTime = null;
+        sleepState.sessionId = null;
+        sleepState.pendingSleep = null;
+        saveSleepState();
+        updateSleepCard();
+        updateAllUI();
+        return;
+    }
+    // 先登记（in-flight 防同进程并发，台账防进程重启后重放）
+    __markSleepSessionSettled(sessionKey);
+
     // [v7.32.0-debug] Android 原生日志
     if (window.Android?.nativeLog) {
         window.Android.nativeLog('SleepSettlement', 'doSleepSettlement 开始, 类型: ' + selectedType);
         window.Android.nativeLog('SleepSettlement', 'startTime: ' + startTime + ', wakeTime: ' + wakeTime);
     }
-    console.log('[doSleepSettlement] 开始结算, 类型:', selectedType, '时长:', durationMinutes, '分钟');
+    console.log('[doSleepSettlement] 开始结算, 类型:', selectedType, '时长:', durationMinutes, '分钟, 会话:', sessionKey);
     
-    // 重置状态
+    // 重置状态（同时写入"已结算会话"标记，供另一端判定 A 分支时跳过重复结算）
     sleepState.isSleeping = false;
     sleepState.sleepStartTime = null;
+    sleepState.sessionId = null;
+    sleepState.pendingSleep = null;
+    sleepState.lastSettledSessionId = sessionKey;
+    sleepState.lastSettledAt = Date.now();
+    sleepState.lastSettledStartTime = Number(startTime) || 0;
     
     // [v9.36.4] 行为工坊：用户自定义「苏醒」时触发剧本（默认无动作，不打扰现有逻辑）
     if (window.TimeBot && typeof window.TimeBot.fireScene === 'function') {
@@ -3961,7 +4489,7 @@ async function doSleepSettlement(startTime, wakeTime, durationMinutes, selectedT
             const txNote = `${sleepStartStr}~${wakeStr} ${durationStr}`;
 
             const transaction = {
-                id: generateId(),
+                id: 'slp_' + sessionKey,
                 type: txType,
                 taskName: '睡眠时间管理',
                 amount: txAmount,
@@ -3975,6 +4503,7 @@ async function doSleepSettlement(startTime, wakeTime, durationMinutes, selectedT
                     wakeTime: wakeTime,
                     durationMinutes: durationMinutes,
                     sleepType: 'night',
+                    sessionId: sessionKey,
                     details: result,
                     plannedBedtime: sleepSettings.plannedBedtime,
                     plannedWakeTime: sleepSettings.plannedWakeTime,
@@ -4011,15 +4540,20 @@ async function doSleepSettlement(startTime, wakeTime, durationMinutes, selectedT
         
         updateSleepCard();
         updateAllUI();
+        __clearSleepSettlementInFlight(sessionKey);
         showSleepResultModal(result, durationMinutes);
         
     } else {
-        // 日间小睡：简单达标判定
+        // 日间小睡：记录与奖励脱钩（v9.42.x-nap）
+        // 规则：只要用户手动结束小睡，就一定产生一条记录（amount 可为 0）；
+        //       「是否达标」只决定发不发奖励，不再决定记录是否存在。
         const sleepCycleDate = getSleepCycleDate(startTime);
-        
+        const napTargetMinutes = Number(sleepSettings.napDurationMinutes) || 30;
+        const metTarget = durationMinutes >= napTargetMinutes;
+
         let reward = 0;
         let napAdjustInfo = null;
-        if (durationMinutes >= sleepSettings.napDurationMinutes) {
+        if (metTarget) {
             const multiplier = getEarnMultiplier();
             if (multiplier !== 1.0) napAdjustInfo = { multiplier };
             reward = Math.round(sleepSettings.napReward * multiplier);
@@ -4033,6 +4567,7 @@ async function doSleepSettlement(startTime, wakeTime, durationMinutes, selectedT
             durationMinutes: durationMinutes,
             reward: reward,
             sleepType: 'nap',
+            metTarget: metTarget,
             timestamp: Date.now()
         };
 
@@ -4040,52 +4575,63 @@ async function doSleepSettlement(startTime, wakeTime, durationMinutes, selectedT
         clearSleepHistoryCache();
         saveSleepState();
 
-        if (reward > 0) {
-            const txAmount = reward * 60;
-            const transaction = {
-                id: generateId(),
-                type: 'earn',
-                taskName: '睡眠时间管理',
-                amount: txAmount,
-                timestamp: wakeTime,
-                description: `💤 日间小睡: ${durationMinutes}分钟${napAdjustInfo ? ` ×${napAdjustInfo.multiplier} (${typeof turboMode !== 'undefined' && turboMode.enabled ? 'Turbo' : '均衡调整'})` : ''}`,
-                note: `小睡 ${durationMinutes} 分钟`,
-                category: sleepSettings.earnCategory || '系统',
-                isSystem: true,
-                sleepData: {
-                    startTime: startTime,
-                    wakeTime: wakeTime,
-                    durationMinutes: durationMinutes,
-                    sleepType: 'nap',
-                    details: {
-                        totalReward: reward,
-                        napTargetMinutes: sleepSettings.napDurationMinutes
-                    }
-                }
-            };
-            
-            // [v7.32.0-fix] 等待交易写入完成
-            try {
-                console.log('[doSleepSettlement] 等待小睡交易写入...');
-                await addTransaction(transaction);
-                console.log('[doSleepSettlement] ✅ 小睡交易写入成功');
-            } catch (err) {
-                console.error('[doSleepSettlement] ❌ 小睡交易写入失败:', err);
-                if (window.Android?.nativeLog) {
-                    window.Android.nativeLog('SleepSettlement', '小睡交易写入失败: ' + err.message);
+        // [v9.42.x-nap] 未达标也写：amount = 0 → addTransaction 里余额 += 0，余额计算完全不受影响
+        const txAmount = reward * 60;
+        const transaction = {
+            id: 'slp_' + sessionKey,
+            type: 'earn',
+            taskName: '睡眠时间管理',
+            amount: txAmount,
+            timestamp: wakeTime,
+            description: metTarget
+                ? `💤 日间小睡: ${durationMinutes}分钟${napAdjustInfo ? ` ×${napAdjustInfo.multiplier} (${typeof turboMode !== 'undefined' && turboMode.enabled ? 'Turbo' : '均衡调整'})` : ''}`
+                : `💤 日间小睡: ${durationMinutes}分钟（未达 ${napTargetMinutes} 分钟目标）`,
+            note: metTarget
+                ? `小睡 ${durationMinutes} 分钟`
+                : `小睡 ${durationMinutes} 分钟（未达 ${napTargetMinutes} 分钟目标，未计奖励）`,
+            category: sleepSettings.earnCategory || '系统',
+            isSystem: true,
+            sleepData: {
+                startTime: startTime,
+                wakeTime: wakeTime,
+                durationMinutes: durationMinutes,
+                sleepType: 'nap',
+                sessionId: sessionKey,
+                details: {
+                    totalReward: reward,
+                    napTargetMinutes: napTargetMinutes,
+                    metTarget: metTarget
                 }
             }
-            // [v9.9.0] 余额由 addTransaction 内部更新，此处不再重复
-            // [v9.1.0] dailyChanges 由云端 tb_daily 推送，删除本地写入
-            // [v9.41.2 通知格式改造] 持续类规格：起~止 · 用时 · ±入账量（startTime/wakeTime 为记录小睡的用户时刻）
-            showNotification('✨ 小睡完成', `${formatNotifyClock(startTime)}~${formatNotifyClock(wakeTime)} · 用时 ${formatTime(Math.round(durationMinutes * 60))} · +${reward}分`, 'task');
+        };
+
+        // [v7.32.0-fix] 等待交易写入完成
+        try {
+            console.log('[doSleepSettlement] 等待小睡交易写入...', metTarget ? '(达标)' : '(未达标，金额 0)');
+            await addTransaction(transaction);
+            console.log('[doSleepSettlement] ✅ 小睡交易写入成功');
+        } catch (err) {
+            console.error('[doSleepSettlement] ❌ 小睡交易写入失败:', err);
+            if (window.Android?.nativeLog) {
+                window.Android.nativeLog('SleepSettlement', '小睡交易写入失败: ' + err.message);
+            }
+        }
+        // [v9.9.0] 余额由 addTransaction 内部更新，此处不再重复
+        // [v9.1.0] dailyChanges 由云端 tb_daily 推送，删除本地写入
+
+        // [v9.42.x-nap] 明确反馈：时长 · 目标 · 是否发放奖励
+        // 通知（后台也能看到，非发起端静音）+ 应用内 toast（通知被关时也一定有感知）
+        const __napRange = `${formatNotifyClock(startTime)}~${formatNotifyClock(wakeTime)} · 用时 ${formatTime(Math.round(durationMinutes * 60))}`;
+        if (metTarget) {
+            if (!__isRemoteSleepSession()) {
+                showNotification('✨ 小睡完成', `${__napRange} · +${reward}分钟`, 'task');
+            }
+            showToast(`✨ 小睡已记录：${formatSleepDuration(durationMinutes)} · 达成 ${napTargetMinutes} 分钟目标 · +${reward}分钟`, 4000);
         } else {
-            // [v9.41.2 通知格式改造] 未达标无金额，以「未达标」结尾
-            const __napRange = `${formatNotifyClock(startTime)}~${formatNotifyClock(wakeTime)} · 用时 ${formatTime(Math.round(durationMinutes * 60))}`;
-            const msg = durationMinutes < sleepSettings.napDurationMinutes 
-                ? `${__napRange} · 未达标`
-                : __napRange;
-            showNotification('😴 小睡结束', msg, 'task');
+            if (!__isRemoteSleepSession()) {
+                showNotification('💤 小睡已记录', `${__napRange} · 未达 ${napTargetMinutes} 分钟目标 · 未计奖励`, 'task');
+            }
+            showToast(`💤 小睡已记录：${formatSleepDuration(durationMinutes)} · 目标 ${napTargetMinutes} 分钟 · 未达标，未计奖励`, 4500);
         }
         
         // [v7.32.0-fix] 强制保存数据
@@ -4093,6 +4639,7 @@ async function doSleepSettlement(startTime, wakeTime, durationMinutes, selectedT
         
         updateSleepCard();
         updateAllUI();
+        __clearSleepSettlementInFlight(sessionKey);
     }
 }
 
@@ -4240,18 +4787,29 @@ function formatSleepDuration(minutes) {
 }
 
 // [v7.4.1] 时间格式: HH:MM
-function formatSleepTimeHM(timeMs) {
+// [v9.43.1] 输入框取值格式：<input type="time"> 必须 HH:MM
+function formatSleepTimeInputHM(timeMs) {
     const d = new Date(timeMs);
     const h = d.getHours().toString().padStart(2, '0');
     const m = d.getMinutes().toString().padStart(2, '0');
     return `${h}:${m}`;
 }
-
-// [v7.4.1] 时长格式: H:MM（纯数字）
-function formatSleepDurationCompact(minutes) {
-    const h = Math.floor(minutes / 60);
-    const m = minutes % 60;
-    return `${h}:${m.toString().padStart(2, '0')}`;
+// [v9.43.1] 设置项中的 "HH:MM" → 展示用「HH点MM分」
+function formatSettingClockText(v) {
+    const m = String(v || '').match(/^(\d{1,2}):(\d{2})$/);
+    return m ? `${m[1].padStart(2, '0')}点${m[2]}分` : String(v || '');
+}
+// 数据区（表格/卡片/图表）时钟统一 HH:MM（英文、24 小时制、两位补零）；入参为存储值 "HH:MM"
+function formatSettingClockHM(v) {
+    const m = String(v || '').match(/^(\d{1,2}):(\d{2})$/);
+    return m ? `${m[1].padStart(2, '0')}:${m[2]}` : String(v || '');
+}
+// [v9.43.1] 时间点统一「HH点MM分」（如 21点35分）
+function formatSleepTimeHM(timeMs) {
+    const d = new Date(timeMs);
+    const h = d.getHours().toString().padStart(2, '0');
+    const m = d.getMinutes().toString().padStart(2, '0');
+    return `${h}点${m}分`;
 }
 
 // [v7.16.0] 显示睡眠历史（统一显示所有睡眠记录）
@@ -4338,7 +4896,7 @@ function sleepWeekChartSection() {
         return (relativeHour / axisTotalHours) * 100;
     };
     // 小睡时间轴换算已由上方 napTimeToPercent（计划轴）替代
-    const formatTimeHM = (timestamp) => { const d = new Date(timestamp); return d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0'); };
+    const formatTimeHM = (timestamp) => { const d = new Date(timestamp); return d.getHours().toString().padStart(2, '0') + '点' + d.getMinutes().toString().padStart(2, '0') + '分'; };
     const formatRewardHours = (minutes) => { const h = (Math.abs(minutes) / 60).toFixed(1); return `${minutes >= 0 ? '+' : '-'}${h}h`; };
 
     for (let i = 0; i < 7; i++) {
@@ -4350,11 +4908,11 @@ function sleepWeekChartSection() {
         recentRecords.push({ date: dateStr, dayLabel: dayLabels[i], record });
     }
 
-    // 当天小睡聚合：仅达标结算的 earn 记录（不达标已废弃，不进入统计）
+    // 当天小睡聚合：按类型判定（[v9.42.x-nap] 未达标小睡也产生记录，amount=0 同样计入条数与时长）
     // [v9.36.5] 按"结束日"匹配（与卡片 getYesterdayNapRecords 口径一致）
     const getNapForDate = (dateStr) => {
         const hits = transactions.filter(tx =>
-            tx.sleepData?.sleepType === 'nap' && tx.type === 'earn' && (Number(tx.amount) || 0) > 0 &&
+            tx.sleepData?.sleepType === 'nap' && tx.type === 'earn' &&
             getSleepEndDateStr(tx) === dateStr
         );
         let totalReward = 0;
@@ -4387,7 +4945,7 @@ function sleepWeekChartSection() {
             const nap = getNapForDate(date);
             if (nap.count === 0) {
                 chartHtml += `
-                    <div class="sleep-bar-row" style="opacity: 0.7; cursor: pointer;" onclick="showManualSleepModalForDate('${date}');">
+                    <div class="sleep-bar-row" style="opacity: 0.7; cursor: pointer;" onclick="showManualSleepModalForDate('${date}', 'nap');">
                         <div class="sleep-bar-label">${dayLabel.substring(0, 2)}</div>
                         <div class="sleep-bar-container">
                             <div class="sleep-bar-marker bedtime" style="left: ${napStartPct}%;"></div>
@@ -4423,8 +4981,8 @@ function sleepWeekChartSection() {
                             <span class="sleep-bar-text">${durStr}</span>
                         </div>`;
                 // 条外：入睡贴条形左端向左排、醒来贴条形右端向右排
-                napOutside += `<span class="sleep-bar-time outside anchor-right" style="left: ${s}%;">${formatTimeHM(stMs)}</span>`;
-                napOutside += `<span class="sleep-bar-time outside anchor-left" style="left: ${e}%;">${formatTimeHM(wtMs)}</span>`;
+                napOutside += `<span class="sleep-bar-time outside anchor-right" style="left: ${s}%;">${formatSleepTimeInputHM(stMs)}</span>`;
+                napOutside += `<span class="sleep-bar-time outside anchor-left" style="left: ${e}%;">${formatSleepTimeInputHM(wtMs)}</span>`;
             });
             const napRewardText = formatRewardHours(nap.totalReward);
             chartHtml += `
@@ -4450,8 +5008,8 @@ function sleepWeekChartSection() {
             const h = Math.floor(durationMin / 60);
             const m = durationMin % 60;
             const durationStr = m > 0 ? `${h}h${m}m` : `${h}h`;
-            const actualBedTime = formatTimeHM(record.sleepStartTime);
-            const actualWakeTime = formatTimeHM(record.wakeTime);
+            const actualBedTime = formatSleepTimeInputHM(record.sleepStartTime);
+            const actualWakeTime = formatSleepTimeInputHM(record.wakeTime);
             const reward = record.reward || 0;
             const rewardText = formatRewardHours(reward);
             const rewardClass = reward >= 0 ? 'positive' : 'negative';
@@ -4496,13 +5054,13 @@ function sleepWeekChartSection() {
     chartHtml += '</div>';
     if (!isNap) {
         chartHtml += '<div class="sleep-bar-time-axis">';
-        chartHtml += `<span class="axis-bedtime" style="left: calc(36px + (100% - 72px) * ${bedtimePercent / 100});">${sleepSettings.plannedBedtime}</span>`;
-        chartHtml += `<span class="axis-waketime" style="left: calc(36px + (100% - 72px) * ${waketimePercent / 100});">${sleepSettings.plannedWakeTime}</span>`;
+        chartHtml += `<span class="axis-bedtime" style="left: calc(36px + (100% - 72px) * ${bedtimePercent / 100});">${formatSettingClockHM(sleepSettings.plannedBedtime)}</span>`;
+        chartHtml += `<span class="axis-waketime" style="left: calc(36px + (100% - 72px) * ${waketimePercent / 100});">${formatSettingClockHM(sleepSettings.plannedWakeTime)}</span>`;
         chartHtml += '</div>';
     } else {
         chartHtml += '<div class="sleep-bar-time-axis">';
-        chartHtml += `<span class="axis-bedtime" style="left: calc(36px + (100% - 72px) * ${napStartPct / 100});">${sleepSettings.napPlanStart || '12:00'}</span>`;
-        chartHtml += `<span class="axis-waketime" style="left: calc(36px + (100% - 72px) * ${napEndPct / 100});">${sleepSettings.napPlanEnd || '14:00'}</span>`;
+        chartHtml += `<span class="axis-bedtime" style="left: calc(36px + (100% - 72px) * ${napStartPct / 100});">${formatSettingClockHM(sleepSettings.napPlanStart || '12:00')}</span>`;
+        chartHtml += `<span class="axis-waketime" style="left: calc(36px + (100% - 72px) * ${napEndPct / 100});">${formatSettingClockHM(sleepSettings.napPlanEnd || '14:00')}</span>`;
         chartHtml += '</div>';
     }
     chartHtml += '</div>';
@@ -4518,12 +5076,12 @@ function showNightSleepDetailModal(initialMode) {
     // 计划设置（[v9.36.5] 小睡视图展示小睡计划：达标时长/奖励 + 更改小睡设置）
     const targetHours = Math.floor(sleepSettings.targetDurationMinutes / 60);
     const targetMins = sleepSettings.targetDurationMinutes % 60;
-    const targetStr = targetMins > 0 ? `${targetHours}小时${targetMins}分` : `${targetHours}小时`;
+    const targetStr = targetMins > 0 ? `${targetHours}小时${targetMins}分钟` : `${targetHours}小时`;
     const settingsHtml = isNapView
         ? `<div class="sleep-detail-section">
-            <div class="sleep-detail-title">💤 小睡计划</div>
+            <div class="sleep-detail-title">小睡计划</div>
             <div class="sleep-detail-settings">
-                <div class="setting-row"><span>计划时段</span><span>${sleepSettings.napPlanStart || '12:00'} ~ ${sleepSettings.napPlanEnd || '14:00'}</span></div>
+                <div class="setting-row"><span>计划时段</span><span>${formatSettingClockText(sleepSettings.napPlanStart || '12:00')} ~ ${formatSettingClockText(sleepSettings.napPlanEnd || '14:00')}</span></div>
                 <div class="setting-row"><span>达标时长</span><span>${sleepSettings.napDurationMinutes} 分钟</span></div>
                 <div class="setting-row"><span>完成奖励</span><span>+${sleepSettings.napReward} 分钟</span></div>
             </div>
@@ -4532,9 +5090,9 @@ function showNightSleepDetailModal(initialMode) {
         : `<div class="sleep-detail-section">
             <div class="sleep-detail-title">⚙️ 夜间计划</div>
             <div class="sleep-detail-settings">
-                <div class="setting-row"><span>计划入睡</span><span>${sleepSettings.plannedBedtime}</span></div>
-                <div class="setting-row"><span>计划起床</span><span>${sleepSettings.plannedWakeTime}</span></div>
-                <div class="setting-row"><span>目标时长</span><span>${targetStr} ± ${sleepSettings.durationTolerance}分</span></div>
+                <div class="setting-row"><span>计划入睡</span><span>${formatSettingClockText(sleepSettings.plannedBedtime)}</span></div>
+                <div class="setting-row"><span>计划起床</span><span>${formatSettingClockText(sleepSettings.plannedWakeTime)}</span></div>
+                <div class="setting-row"><span>目标时长</span><span>${targetStr} ± ${sleepSettings.durationTolerance}分钟</span></div>
                 <div class="setting-row"><span>达标奖励</span><span>+${sleepSettings.toleranceReward} 分钟</span></div>
             </div>
             <button class="btn btn-secondary btn-sm" onclick="showSleepSettingsModal();" style="margin-top: 10px; width: 100%;">更改计划</button>
@@ -4616,8 +5174,9 @@ function fitSleepWeekBars(root) {
 // [v9.36.5] 增强为统一入口：今日统计条 + 起止时间 + 开始小睡入口
 function showNapDetailModal() {
     // 全部小睡记录（权威源为 tb_transaction）
+    // [v9.42.x-nap] 记录与奖励脱钩：未达标小睡也写记录（amount=0），按类型判定即可
     const allNapTxs = transactions
-        .filter(tx => tx.sleepData?.sleepType === 'nap' && tx.type === 'earn' && (Number(tx.amount) || 0) > 0)
+        .filter(tx => tx.sleepData?.sleepType === 'nap' && tx.type === 'earn')
         .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
     
     // 今日统计（[v9.36.6] 按"结束日"归属，与卡片/近7日口径一致，跨凌晨场景不再漏计）
@@ -4630,7 +5189,7 @@ function showNapDetailModal() {
     const minutesToText = (m) => {
         if (!m) return '0';
         const h = Math.floor(m / 60), rest = m % 60;
-        return h > 0 ? `${h}小时${rest > 0 ? rest + '分' : ''}` : `${rest}分`;
+        return h > 0 ? `${h}小时${rest > 0 ? rest + '分钟' : ''}` : `${rest}分钟`;
     };
     
     const napTxs = allNapTxs.slice(0, 7);
@@ -4639,7 +5198,7 @@ function showNapDetailModal() {
     recentHtml += '<div class="sleep-detail-title">📊 今日小睡</div>';
     recentHtml += '<div class="sleep-detail-stats" style="display:flex; gap:8px; margin-bottom:14px;">';
     recentHtml += `<div style="flex:1; text-align:center; background:var(--card-bg,#fff); border-radius:12px; padding:10px 6px;"><div style="font-size:1.25rem; font-weight:700; color:var(--color-primary);">${todayCount}</div><div style="opacity:.6; font-size:.8rem;">今日小睡(次)</div></div>`;
-    recentHtml += `<div style="flex:1; text-align:center; background:var(--card-bg,#fff); border-radius:12px; padding:10px 6px;"><div style="font-size:1.0rem; font-weight:700; color:var(--color-primary);">${minutesToText(todayMinutes)}</div><div style="opacity:.6; font-size:.8rem;">累计时长</div></div>`;
+    recentHtml += `<div style="flex:1; text-align:center; background:var(--card-bg,#fff); border-radius:12px; padding:10px 4px;"><div style="font-size:0.82rem; font-weight:700; color:var(--color-primary); white-space:nowrap; letter-spacing:-0.2px;">${minutesToText(todayMinutes)}</div><div style="opacity:.6; font-size:.8rem;">累计时长</div></div>`;
     recentHtml += `<div style="flex:1; text-align:center; background:var(--card-bg,#fff); border-radius:12px; padding:10px 6px;"><div style="font-size:1.25rem; font-weight:700; color:#4CAF50;">${metCount}</div><div style="opacity:.6; font-size:.8rem;">达标(次)</div></div>`;
     recentHtml += '</div>';
     
@@ -4650,17 +5209,20 @@ function showNapDetailModal() {
         napTxs.forEach(tx => {
             const d = new Date(tx.timestamp);
             const startTs = tx.sleepData?.startTime;
-            const timeStr = startTs ? ` ${new Date(startTs).toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})}` : '';
+            const timeStr = startTs ? ` ${formatSleepTimeHM(startTs)}` : '';
             const durationMins = tx.sleepData?.durationMinutes;
             const durationStr = durationMins ? `${durationMins}分钟` : '—';
             const rewardRaw = Number(tx.amount) / 60;
             const reward = Number.isFinite(rewardRaw) ? Math.round(rewardRaw) : 0;   // [v9.36.5] 防护 NaN
+            // [v9.42.x-nap] 0 金额＝未达标记录：显示"未达标"并沿用 0 收益的天蓝（与卡片 level-2 同色）
+            const rewardText = reward > 0 ? `+${reward}` : '未达标';
+            const rewardColor = reward > 0 ? '#4CAF50' : '#3498db';
             
             recentHtml += `
                 <div class="sleep-recent-item" style="cursor: default;">
                     <div class="recent-day">${d.getMonth()+1}/${d.getDate()}${timeStr}</div>
                     <div class="recent-time">${durationStr}</div>
-                    <div class="recent-reward" style="color: #4CAF50;">+${reward}</div>
+                    <div class="recent-reward" style="color: ${rewardColor};">${rewardText}</div>
                 </div>
             `;
         });
@@ -4738,23 +5300,23 @@ function showSleepSettingsModal() {
                             <input type="number" id="modalSleepTargetHours" class="threshold-input" value="${targetHours}" min="4" max="12" style="width: 40px; text-align: center;">
                             <span style="color: var(--text-color-light);">小时</span>
                             <input type="number" id="modalSleepTargetMins" class="threshold-input" value="${targetMins}" min="0" max="59" style="width: 40px; text-align: center;">
-                            <span style="color: var(--text-color-light);">分</span>
+                            <span style="color: var(--text-color-light);">分钟</span>
                         </div>
                     </div>
                     <div class="sleep-setting-item">
                         <span class="sleep-setting-label">📏 达标范围</span>
                         <div style="display: flex; align-items: center; gap: 4px;">
-                            <span id="modalSleepTargetDisplay" style="font-size: 0.85rem; color: var(--text-color-light);">${targetHours}时${targetMins > 0 ? targetMins + '分' : ''}</span>
+                            <span id="modalSleepTargetDisplay" style="font-size: 0.72rem; color: var(--text-color-light); white-space: nowrap;">${targetHours}时${targetMins > 0 ? targetMins + '分钟' : ''}</span>
                             <span style="color: var(--text-color-light);">±</span>
                             <input type="number" id="modalSleepTolerance" class="threshold-input" value="${sleepSettings.durationTolerance}" min="0" max="120" style="width: 50px; text-align: center;">
-                            <span style="color: var(--text-color-light);">分</span>
+                            <span style="color: var(--text-color-light);">分钟</span>
                         </div>
                     </div>
                     <div class="sleep-setting-item">
                         <span class="sleep-setting-label">🏆 达标奖励</span>
                         <div style="display: flex; align-items: center; gap: 4px;">
                             <input type="number" id="modalSleepReward" class="threshold-input" value="${sleepSettings.toleranceReward}" min="0" max="180" style="width: 50px; text-align: center;">
-                            <span style="color: var(--text-color-light);">分</span>
+                            <span style="color: var(--text-color-light);">分钟</span>
                         </div>
                     </div>
                     <div class="sleep-setting-item" style="flex-direction: column; align-items: stretch; gap: 8px;">
@@ -4861,7 +5423,7 @@ function showSleepInfoModal() {
         <div style="text-align: left; font-size: 0.875rem; color: var(--text-color);">
             <p style="font-size: 0.78rem; color: var(--text-color-light); margin-bottom: 10px;">
                 以下示例计划：
-                入睡<b>22:30</b> · 起床<b>6:30</b> · 目标 <b>8h</b><b>±45分</b> · 达标奖励 <b>+60分</b>
+                入睡<b>22点30分</b> · 起床<b>06点30分</b> · 目标 <b>8小时</b><b>±45分钟</b> · 达标奖励 <b>+60分钟</b>
             </p>
 
             <div style="display:flex; gap:14px; font-size:0.72rem; color:var(--text-color-light); margin-bottom:8px; align-items:center; flex-wrap:wrap;">
@@ -4871,7 +5433,7 @@ function showSleepInfoModal() {
                 <span style="display:flex;align-items:center;gap:4px;">
                     <span style="display:inline-block;width:2px;height:15px;border-left:1.5px dashed #27ae60;"></span>计划起床
                 </span>
-                <span>彩色条 = 实际睡眠时段</span>
+                <span>记录睡眠时段</span>
             </div>
 
             <div class="sleep-bar-chart">
@@ -4881,12 +5443,12 @@ function showSleepInfoModal() {
                         <div class="sleep-bar-marker bedtime" style="left:10%;"></div>
                         <div class="sleep-bar-marker waketime" style="left:90%;"></div>
                         <div class="sleep-bar level-1" style="left:5%;width:85%;">
-                            <span class="sleep-bar-time">22:00</span>
+                            <span class="sleep-bar-time">22点00分</span>
                             <span class="sleep-bar-text">8h30m</span>
-                            <span class="sleep-bar-time">6:30</span>
+                            <span class="sleep-bar-time">06点30分</span>
                         </div>
                     </div>
-                    <div class="sleep-bar-reward level-1" style="min-width:38px;">+66分</div>
+                    <div class="sleep-bar-reward level-1" style="min-width:48px;">+66分钟</div>
                 </div>
                 <div class="sleep-bar-row" style="cursor:default;">
                     <div class="sleep-bar-label">前天</div>
@@ -4894,35 +5456,35 @@ function showSleepInfoModal() {
                         <div class="sleep-bar-marker bedtime" style="left:10%;"></div>
                         <div class="sleep-bar-marker waketime" style="left:90%;"></div>
                         <div class="sleep-bar level-3" style="left:15%;width:70%;">
-                            <span class="sleep-bar-time">23:00</span>
+                            <span class="sleep-bar-time">23点00分</span>
                             <span class="sleep-bar-text">7h00m</span>
-                            <span class="sleep-bar-time">6:00</span>
+                            <span class="sleep-bar-time">06点00分</span>
                         </div>
                     </div>
-                    <div class="sleep-bar-reward level-3" style="min-width:38px;">−24分</div>
+                    <div class="sleep-bar-reward level-3" style="min-width:48px;">−24分钟</div>
                 </div>
                 <div class="sleep-bar-time-axis">
-                    <span class="axis-bedtime" style="left:calc(36px + (100% - 72px) * 0.10);">22:30</span>
-                    <span class="axis-waketime" style="left:calc(36px + (100% - 72px) * 0.90);">6:30</span>
+                    <span class="axis-bedtime" style="left:calc(36px + (100% - 72px) * 0.10);">22点30分</span>
+                    <span class="axis-waketime" style="left:calc(36px + (100% - 72px) * 0.90);">06点30分</span>
                 </div>
             </div>
 
             <div style="border-left:3px solid #27ae60; padding:6px 10px; margin:10px 0 6px; background:rgba(39,174,96,0.06); border-radius:0 6px 6px 0; font-size:0.8rem; line-height:1.9;">
-                <b>昨天 +66分</b>：早睡30分 ×0.2 = <span style="color:var(--color-earn);">+6</span>
+                <b>昨天 +66分钟</b>：早睡30分钟 ×0.2 = <span style="color:var(--color-earn);">+6</span>
                 &nbsp;|&nbsp; 准时起床 = 0
-                &nbsp;|&nbsp; 偏差30分 ≤ 容差45分 → <span style="color:var(--color-earn);">+60</span>
+                &nbsp;|&nbsp; 偏差30分钟 ≤ 容差45分钟 → <span style="color:var(--color-earn);">+60</span>
             </div>
             <div style="border-left:3px solid #f39c12; padding:6px 10px; margin:0 0 12px; background:rgba(243,156,18,0.06); border-radius:0 6px 6px 0; font-size:0.8rem; line-height:1.9;">
-                <b>前天 −24分</b>：晚睡30分 ×0.5 = <span style="color:var(--color-spend);">−15</span>
-                &nbsp;|&nbsp; 早起30分 ×0.2 = <span style="color:var(--color-earn);">+6</span>
-                &nbsp;|&nbsp; 偏差60分超容差15分 → <span style="color:var(--color-spend);">−15</span>
+                <b>前天 −24分钟</b>：晚睡30分钟 ×0.5 = <span style="color:var(--color-spend);">−15</span>
+                &nbsp;|&nbsp; 早起30分钟 ×0.2 = <span style="color:var(--color-earn);">+6</span>
+                &nbsp;|&nbsp; 偏差60分钟超容差15分钟 → <span style="color:var(--color-spend);">−15</span>
             </div>
 
             <div style="font-size:0.72rem; color:var(--text-color-light); display:flex; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
-                <span><span style="color:#27ae60;font-weight:700;">■</span> 奖励≥60分</span>
-                <span><span style="color:#3498db;font-weight:700;">■</span> 奖励&lt;60分</span>
-                <span><span style="color:#f39c12;font-weight:700;">■</span> 惩罚&lt;60分</span>
-                <span><span style="color:#c0392b;font-weight:700;">■</span> 惩罚≥60分</span>
+                <span><span style="color:#27ae60;font-weight:700;">■</span> 奖励≥60分钟</span>
+                <span><span style="color:#3498db;font-weight:700;">■</span> 奖励&lt;60分钟</span>
+                <span><span style="color:#f39c12;font-weight:700;">■</span> 惩罚&lt;60分钟</span>
+                <span><span style="color:#c0392b;font-weight:700;">■</span> 惩罚≥60分钟</span>
             </div>
             <p style="font-size:0.72rem; color:var(--text-color-light); margin:0;">⚙️ 各项倍率均可在睡眠设置中单独调整</p>
         </div>
@@ -4968,3 +5530,814 @@ let screenTimeSettings = {
 };
 
 // [v7.2.3] 初始化设备ID（需要尽早调用，DAL.loadAll 之前）
+
+/* ============================================================
+   [sleep-duration-wheel] 入睡时长：数字就地展开
+   ------------------------------------------------------------
+   · 长按「小时」或「分钟」那个数字 → 数字就地长出上下相邻值（无面板/遮罩/边框/按钮）
+   · 同一次触摸内完成：长按 → 展开 → 继续上下滑 → 松手即确定（不抬手、不需再点）
+   · 方向：上滑数值减小、下滑数值增大；跟手 + 惯性 + 吸附 + 每格咔哒音/振动 + 边界回弹
+   · 只有数字槽位做 transform/opacity 合成层动画，不触碰带 backdrop-filter 的卡片
+   ============================================================ */
+const __SDP_ROW_H = 44;          // 每格像素高度
+const __SDP_SLOTS = 11;          // 虚拟槽位（中心 ±5 行）
+const __SDP_HALF = (__SDP_SLOTS - 1) / 2;
+const __SDP_TILT = 22;           // 每行 3D 倾角
+const __SDP_SNAP_MS = 240;       // 吸附时长
+const __SDP_BOUNCE_MS = 300;     // 边界回弹时长
+const __SDP_RUBBER = 0.35;       // 边界阻尼
+const __SDP_MAX_V = 2.4;         // 惯性最大速度（格/ms）
+const __SDP_LONG_PRESS = 420;    // 长按成立时长
+const __SDP_COL_W = 150;         // 数字列宽度
+// 磁吸（拖动时的视觉贴合提示，不改变 pos / 选中值 / 音效振动）
+// 曲线：pull = f × STRENGTH × speed(v) × (1 − (|f|/RANGE)²)²
+//   RANGE 0.40 ≈ 17.6px：几乎半格内都受磁吸； |f| ≥ 0.40 完全自由
+//   慢拖时 |f|<0.15 的视觉误差 ≤ 2.3px（近似贴在整格上），越接近格位越紧、出区平滑释放
+const __SDP_MAG_RANGE = 0.40;    // 生效范围：距最近格 ≤ 40% 格距
+const __SDP_MAG_STRENGTH = 0.95; // 最大吸入比例（速度趋零时）
+const __SDP_MAG_V = 0.03;        // 拖速 ≥ 0.03 格/ms（快速甩动）磁吸完全解除；0~0.03 之间平滑衰减
+
+const __sdpClamp = (v, a, b) => (v < a ? a : (v > b ? b : v));
+const __sdpEaseOutCubic = (p) => 1 - Math.pow(1 - p, 3);
+const __sdpEaseInQuad = (p) => p * p;
+
+/* 振动：无能力时静默 */
+const __sdpHaptic = (ms) => {
+    try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* 忽略 */ }
+};
+
+/* 音效：Web Audio 现场合成，首次在用户手势内解锁；不支持时静默 */
+const __sdpAudio = (() => {
+    let ctx = null;
+    function init() {
+        try {
+            if (!ctx) {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                if (!AC) return null;
+                ctx = new AC();
+            }
+            if (ctx.state === 'suspended') { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); }
+            return ctx;
+        } catch (e) { return null; }
+    }
+    function click(vol) {
+        const c = init();
+        if (!c) return;
+        try {
+            const t = c.currentTime;
+            const v = vol || 1;
+            const g = c.createGain();
+            g.gain.setValueAtTime(0.16 * v, t);
+            g.gain.exponentialRampToValueAtTime(0.0008, t + 0.05);
+            g.connect(c.destination);
+            // 噪声瞬态（咔哒的“齿”）
+            const len = Math.max(1, Math.floor(c.sampleRate * 0.04));
+            const buf = c.createBuffer(1, len, c.sampleRate);
+            const data = buf.getChannelData(0);
+            for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+            const src = c.createBufferSource();
+            src.buffer = buf;
+            const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2600; bp.Q.value = 1.2;
+            const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1100;
+            src.connect(bp); bp.connect(hp); hp.connect(g);
+            src.start(t);
+            // 低频 thock
+            const o = c.createOscillator(); o.type = 'triangle';
+            o.frequency.setValueAtTime(196, t);
+            o.frequency.exponentialRampToValueAtTime(120, t + 0.045);
+            const g2 = c.createGain();
+            g2.gain.setValueAtTime(0.09 * v, t);
+            g2.gain.exponentialRampToValueAtTime(0.0008, t + 0.06);
+            o.connect(g2); g2.connect(c.destination);
+            o.start(t); o.stop(t + 0.07);
+        } catch (e) { /* 静默 */ }
+    }
+    return { init, click };
+})();
+
+/* 每跨一格：音效 + 振动（32ms 窗口节流，窗口末补发一次） */
+let __sdpTickAt = 0;
+let __sdpTickTrail = null;
+function __sdpTick() {
+    const now = performance.now();
+    if (now - __sdpTickAt < 32) {
+        if (!__sdpTickTrail) {
+            __sdpTickTrail = setTimeout(() => {
+                __sdpTickTrail = null;
+                __sdpTickAt = performance.now();
+                __sdpAudio.click(1);
+                __sdpHaptic(4);
+            }, 40);
+        }
+        return;
+    }
+    __sdpTickAt = now;
+    __sdpAudio.click(1);
+    __sdpHaptic(4);
+}
+
+/* 单列滚轮：虚拟化渲染 + 惯性 + 吸附 + 边界回弹 */
+class SleepDurationWheel {
+    constructor(slotsBox) {
+        this.box = slotsBox;
+        this.min = 0; this.max = 23; this.pos = 0;
+        this.mode = 'idle';
+        this.v = 0;
+        this.drag = null;
+        this.raf = 0;
+        this.lastTs = 0;
+        this.lastIdx = null;
+        this.snapFrom = 0; this.snapTo = 0; this.snapStart = 0;
+        this.snapMs = __SDP_SNAP_MS; this.snapKind = '';
+        this.edgeAt = 0; this.edgeTimer = 0;
+        this.samples = [];
+        this.friction = 0.009;
+        this.travel = 45;
+        this.wide = false;
+        this.onChange = null;
+        this.onSettled = null;
+        this.format = null;             // 可选：数值→显示文本（「按时间」补零用）
+        this.cyclic = false;            // 循环滚动（仅「按时间」分钟列）
+        this.intro = 1;
+        this.outro = 1;
+        this.slots = [];
+        for (let i = 0; i < __SDP_SLOTS; i++) {
+            const el = document.createElement('div');
+            el.className = 'sdp-slot';
+            this.box.appendChild(el);
+            this.slots.push(el);
+        }
+        this._loop = this._loop.bind(this);
+    }
+
+    setRange(min, max, value, step) {
+        this.stop();
+        this.min = min; this.max = max;
+        this.step = Math.max(1, step || 1);
+        this.format = null;             // 每次展开复位，由调用方按模式设置
+        this.cyclic = false;            // 每次展开复位，由调用方按模式设置
+        // 以「格」为单位定位：count = 最大格号（分钟 0/5/…/55 → 11，小时 0–23 → 23）
+        this.count = Math.max(0, Math.floor((max - min) / this.step));
+        this.wide = this.count > 40;
+        this.friction = this.wide ? 0.0026 : 0.012;
+        this.travel = this.wide ? 520 : 10;
+        const idx = (value - min) / this.step;
+        this.pos = __sdpClamp(idx, 0, this.count);
+        this.lastIdx = Math.round(this.pos);
+        this.render();
+    }
+
+    valueAt(idx) { return this.min + idx * this.step; }
+
+    // 循环模式下把任意格号折回 0..count（分钟 12 格：-1 → 11=55，12 → 0=00）
+    wrap(idx) {
+        const n = this.count + 1;
+        if (!this.cyclic || n <= 0) return idx;
+        return ((idx % n) + n) % n;
+    }
+
+    // 磁吸后的「绘制位置」（只读）：拖动中按速度与距格远近把显示位置吸向最近整格
+    _magnetPos() {
+        const pos = this.pos;
+        if (this.mode !== 'drag') return pos;
+        const v = Math.abs(this.dragV || 0);
+        if (v >= __SDP_MAG_V) return pos;          // 快速甩动：完全解除，不加阻尼
+        const f = pos - Math.round(pos);
+        const a = Math.abs(f);
+        if (a >= __SDP_MAG_RANGE) return pos;      // 贴近边界：自由滑动
+        const speedFactor = Math.pow(1 - v / __SDP_MAG_V, 1.2);   // 慢拖 1 → 中速减弱 → 阈值 0
+        const t = 1 - (a / __SDP_MAG_RANGE) * (a / __SDP_MAG_RANGE);
+        return pos - f * __SDP_MAG_STRENGTH * speedFactor * t * t;
+    }
+
+    render() {
+        const pos = this.pos;
+        const posVis = this._magnetPos();
+        const base = Math.round(pos);
+        const intro = this.intro, outro = this.outro;
+        for (let i = 0; i < __SDP_SLOTS; i++) {
+            const el = this.slots[i];
+            const raw = base - __SDP_HALF + i;        // 未折回格号（决定位置与远近）
+            const idx0 = this.cyclic ? this.wrap(raw) : raw;
+            if (!this.cyclic && (raw < 0 || raw > this.count)) { el.style.visibility = 'hidden'; if (el.textContent) el.textContent = ''; continue; }
+            const v = this.valueAt(idx0);
+            const d = posVis - raw;              // >0：该行位于中心上方（含磁吸视觉偏移）
+            const ad = Math.abs(d);
+            if (ad > 2.6) { el.style.visibility = 'hidden'; if (el.textContent) el.textContent = ''; continue; }
+
+            // 逐行错峰：中心行先出现（也最后消失），越外侧越晚
+            let p = 1;
+            if (intro < 1) p = Math.min(p, __sdpClamp(intro * 1.6 - ad * 0.16, 0, 1));
+            if (outro < 1) p = Math.min(p, __sdpClamp(outro * 1.6 - ad * 0.12, 0, 1));
+            if (p <= 0.02) { el.style.visibility = 'hidden'; if (el.textContent) el.textContent = ''; continue; }
+
+            el.style.visibility = 'visible';
+            // [sleep-duration-wheel] 显示文本由 format 决定（「按时间」补零为 06 / 45）
+            const txt = this.format ? this.format(v) : String(v);
+            if (el.textContent !== txt) el.textContent = txt;
+            // p=0 时所有行都聚在被按数字原位，随 p 向外散开
+            const y = (d * __SDP_ROW_H) * p + __SDP_ROW_H * 1.05 * (1 - p);
+            const tilt = d * __SDP_TILT * p;
+            const z = -ad * 16;
+            const sc = (1 - Math.min(ad, 2.6) * 0.07) * (0.74 + 0.26 * p) * (raw === base ? 1.04 : 1);
+            el.style.transform = 'translate3d(0,' + y.toFixed(2) + 'px,' + z.toFixed(1) + 'px) rotateX(' + tilt.toFixed(2) + 'deg) scale(' + sc.toFixed(3) + ')';
+            el.style.opacity = (__sdpClamp(1 - ad * 0.30, 0.05, 1) * p).toFixed(3);
+            el.classList.toggle('sel', raw === base);
+        }
+    }
+
+    checkTick() {
+        const raw = Math.round(this.pos);
+        const idx = this.cyclic ? this.wrap(raw) : __sdpClamp(raw, 0, this.count);
+        if (this.lastIdx === null) { this.lastIdx = this.cyclic ? raw : idx; return; }
+        const prev = this.lastIdx;
+        if (this.cyclic ? raw === prev : idx === prev) return;
+        const steps = Math.min(6, Math.abs(this.cyclic ? raw - prev : idx - prev));
+        this.lastIdx = this.cyclic ? raw : idx;
+        // 每跨一格一次（__sdpTick 内部 32ms 节流 + 窗口末补发，快速甩动不会漏音）
+        for (let i = 0; i < steps; i++) __sdpTick();
+        this.onChangeValue(this.valueAt(idx));
+    }
+
+    onChangeValue(v) {
+        if (typeof this.onChange === 'function') this.onChange(v);
+    }
+
+    /* 同一次触摸内接管：长按成立后，后续 pointermove 直接驱动滚轮 */
+    startDrag(id, y) {
+        this.stop();
+        this.mode = 'drag';
+        this.drag = { id: id, y: y, t: performance.now() };
+        this.samples = [{ t: performance.now(), p: this.pos }];
+        this.dragV = 0;   // 拖动瞬时速度（格/ms，仅用于判断是否快速甩动）
+    }
+
+    moveDrag(id, y) {
+        if (!this.drag || id !== this.drag.id) return;
+        const now = performance.now();
+        const dt = Math.max(1, now - this.drag.t);
+        const dy = y - this.drag.y;
+        this.drag.y = y;
+        this.drag.t = now;
+
+        let d = dy / __SDP_ROW_H;
+        // 瞬时拖速（指数平滑）：用于「快速甩动时不磁吸」，不参与任何数值计算
+        this.dragV = (this.dragV || 0) * 0.6 + (d / dt) * 0.4;
+        if (this.cyclic) {
+            // 循环列：无边界阻尼、无「已到上限/下限」，绕回与普通滚动完全同速
+            this.pos += d;
+        } else {
+            const atMin = this.pos <= 0 && d < 0;
+            const atMax = this.pos >= this.count && d > 0;
+            if (atMin || atMax) {
+                d *= __SDP_RUBBER;
+                this.showEdge(atMin ? 'min' : 'max');
+            }
+            this.pos = __sdpClamp(this.pos + d, -0.75, this.count + 0.75);
+        }
+        this.samples.push({ t: now, p: this.pos });
+        while (this.samples.length && now - this.samples[0].t > 90) this.samples.shift();
+        this.render();
+        this.checkTick();
+    }
+
+    endDrag() {
+        if (!this.drag) return;
+        // 用最近 90ms 样本估速，避免单帧指针跳变把数字甩飞
+        let vel = 0;
+        const s = this.samples;
+        if (s.length >= 3) {
+            const first = s[0], last = s[s.length - 1];
+            const dt = last.t - first.t;
+            if (dt >= 24) vel = (last.p - first.p) / dt;
+        }
+        this.drag = null;
+
+        // 磁吸衔接：以松手瞬间的「绘制位置」作为吸附起点，避免视觉回跳。
+        // 磁吸只吸向 round(pos)，round(posVis) 与 round(pos) 恒等 → 选中值/反馈时机不受影响。
+        this.pos = this._magnetPos();
+
+        const target = this.cyclic ? Math.round(this.pos) : __sdpClamp(Math.round(this.pos), 0, this.count);
+        if (Math.abs(this.pos - target) < 0.002) {
+            // 没拖动：松手立即确定并收列
+            this.pos = target;
+            this.render();
+            this._confirm();
+            if (typeof this.onSettled === 'function') this.onSettled();
+            return;
+        }
+
+        if (Math.abs(vel) > 0.012) {
+            const gain = this.wide ? 4.5 : 2.6;
+            // 非长列表限速：每帧最多推进约 1 格，避免甩动时数值成段跳变
+            const vCap = this.wide ? Math.min(__SDP_MAX_V, this.travel * this.friction) : 0.05;
+            this.v = __sdpClamp(vel * gain, -vCap, vCap);
+            this.mode = 'inertia';
+            this.lastTs = performance.now();
+            if (!this.raf) this.raf = requestAnimationFrame(this._loop);
+        } else {
+            this._snapTo(target, __SDP_SNAP_MS, 'settle');
+        }
+    }
+
+    _loop(ts) {
+        const dt = Math.min(50, Math.max(1, ts - (this.lastTs || ts)));
+        this.lastTs = ts;
+
+        if (this.mode === 'inertia') {
+            this.pos += this.v * dt;
+            this.v *= Math.exp(-this.friction * dt);
+            if (!this.cyclic) {
+                if (this.pos < 0) { this.pos = Math.max(this.pos, -0.9); this._bounce(0, 'min'); return; }
+                if (this.pos > this.count) { this.pos = Math.min(this.pos, this.count + 0.9); this._bounce(this.count, 'max'); return; }
+            }
+            if (Math.abs(this.v) < 0.0035) {
+                const settle = this.cyclic ? Math.round(this.pos) : __sdpClamp(Math.round(this.pos), 0, this.count);
+                this._snapTo(settle, __SDP_SNAP_MS, 'settle');
+                return;
+            }
+            this.render();
+            this.checkTick();
+            this.raf = requestAnimationFrame(this._loop);
+            return;
+        }
+
+        if (this.mode === 'snap') {
+            const p = __sdpClamp((ts - this.snapStart) / this.snapMs, 0, 1);
+            const e = 1 - Math.pow(1 - p, 3);
+            this.pos = this.snapFrom + (this.snapTo - this.snapFrom) * e;
+            this.render();
+            if (p >= 1) {
+                this.pos = this.snapTo;
+                this.mode = 'idle';
+                this.raf = 0;
+                this.checkTick();
+                this.render();
+                this._confirm();
+                if (typeof this.onSettled === 'function') this.onSettled();
+            } else {
+                this.raf = requestAnimationFrame(this._loop);
+            }
+        }
+    }
+
+    _snapTo(target, ms, kind) {
+        this.mode = 'snap';
+        this.snapFrom = this.pos;
+        this.snapTo = target;
+        this.snapStart = performance.now();
+        this.snapMs = ms;
+        this.snapKind = kind;
+        this.lastTs = performance.now();
+        if (!this.raf) this.raf = requestAnimationFrame(this._loop);
+    }
+
+    _bounce(edge, dir) {
+        this.showEdge(dir);
+        __sdpHaptic(14);
+        this.mode = 'snap';
+        this.snapFrom = this.pos;
+        this.snapTo = edge;
+        this.snapStart = performance.now();
+        this.snapMs = __SDP_BOUNCE_MS;
+        this.snapKind = 'edge';
+        this.v = 0;
+        if (!this.raf) { this.lastTs = performance.now(); this.raf = requestAnimationFrame(this._loop); }
+    }
+
+    _confirm() {
+        if (this.snapKind === 'edge') return;
+        __sdpAudio.click(1.15);
+        __sdpHaptic(10);
+        const raw = Math.round(this.pos);
+        this.onChangeValue(this.valueAt(this.cyclic ? this.wrap(raw) : __sdpClamp(raw, 0, this.count)));
+    }
+
+    showEdge(dir) {
+        const now = performance.now();
+        if (now - this.edgeAt < 420) return;
+        this.edgeAt = now;
+        if (!__sdpEdgeEl || !__sdpCol) return;
+        __sdpEdgeEl.textContent = dir === 'min' ? '已到下限' : '已到上限';
+        const cr = __sdpCol.getBoundingClientRect();
+        __sdpEdgeEl.style.left = (cr.left + cr.width / 2) + 'px';
+        __sdpEdgeEl.style.top = (cr.top - 86) + 'px';
+        __sdpEdgeEl.classList.add('show');
+        clearTimeout(this.edgeTimer);
+        this.edgeTimer = setTimeout(() => __sdpEdgeEl && __sdpEdgeEl.classList.remove('show'), 780);
+    }
+
+    stop() {
+        if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+        this.mode = 'idle';
+        this.drag = null;
+    }
+}
+
+/* 数字层（全透明、无边界）：承载数字槽位。
+   长按路径不接收事件（指针留在原数字上）；轻点唤起后加 .sdp-live 接收事件，
+   用于点击选值 / 点外部取消，全程无面板、无遮罩。 */
+let __sdpLayer = null;
+let __sdpCol = null;
+let __sdpEdgeEl = null;
+let __sdpWheel = null;
+let __sdpCur = null;
+let __sdpRaf = 0;
+let __sdpTap = null;   // 轻点唤起后的按下信息（区分点击与拖动）
+
+function __sdpEnsure() {
+    if (__sdpLayer) return;
+    const layer = document.createElement('div');
+    layer.className = 'sdp-layer';
+    layer.hidden = true;
+    layer.setAttribute('aria-hidden', 'true');
+    const col = document.createElement('div');
+    col.className = 'sdp-col';
+    layer.appendChild(col);
+    const edge = document.createElement('div');
+    edge.className = 'sdp-edge';
+    edge.textContent = '已到上限';
+    document.body.appendChild(layer);
+    document.body.appendChild(edge);
+    __sdpLayer = layer;
+    __sdpCol = col;
+    __sdpEdgeEl = edge;
+    __sdpWheel = new SleepDurationWheel(col);
+
+    // 轻点唤起后的交互：按下即接管拖动（跟手），未移动则松手按点击处理
+    layer.addEventListener('pointerdown', (e) => {
+        if (!__sdpCur || !__sdpCur.pinned || __sdpCur.closing) return;
+        __sdpAudio.init();
+        const w = __sdpWheel;
+        __sdpTap = {
+            id: e.pointerId,
+            x: e.clientX, y: e.clientY,
+            moved: false,
+            slot: __sdpSlotIndexAt(e.clientX, e.clientY)
+        };
+        try { layer.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+        if (w) w.startDrag(e.pointerId, e.clientY);
+        e.preventDefault();
+    });
+
+    layer.addEventListener('pointermove', (e) => {
+        const t = __sdpTap;
+        if (!t || e.pointerId !== t.id) return;
+        if (!t.moved && Math.hypot(e.clientX - t.x, e.clientY - t.y) > 8) t.moved = true;
+        if (__sdpWheel) __sdpWheel.moveDrag(e.pointerId, e.clientY);
+    });
+
+    const layerUp = (e, cancelled) => {
+        const t = __sdpTap;
+        if (!t || (e && e.pointerId !== t.id)) return;
+        __sdpTap = null;
+        const w = __sdpWheel;
+        if (!w) { __sdpCollapse(); return; }
+        if (!t.moved && !cancelled) {
+            // 轻点：按位置选中该数字（点中心原数字＝确认当前值），随后收起
+            w.stop();
+            __sdpPickSlot(t.slot);
+            return;
+        }
+        if (cancelled) { __sdpCancel(); return; }
+        w.endDrag();   // 拖动松手：与长按一致，吸附/惯性结束后收列确认
+    };
+    layer.addEventListener('pointerup', (e) => layerUp(e, false));
+    layer.addEventListener('pointercancel', (e) => layerUp(e, true));
+
+    // Esc 取消（与点外部一致：恢复展开前的值）
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        if (!__sdpCur || !__sdpCur.pinned) return;
+        e.preventDefault();
+        __sdpCancel();
+    });
+}
+
+function __sdpTween(ms, ease, step, done) {
+    const t0 = performance.now();
+    cancelAnimationFrame(__sdpRaf);
+    (function frame() {
+        const p = __sdpClamp((performance.now() - t0) / ms, 0, 1);
+        step(ease(p));
+        if (p < 1) __sdpRaf = requestAnimationFrame(frame);
+        else if (done) done();
+    })();
+}
+
+/* 取值范围与步长（分钟列统一 5 分钟一格，小时列 1 小时一格）：
+   duration 夜间 小时 0–23、分钟 0–55（步长 5）
+   duration 小睡 小时 0–4、分钟 0–55（步长 5；0 小时时最少 5 分，4 小时锁 0 分）
+   time     小时 0–23、分钟 0–55（步长 5） */
+function __sdpUnitSpec(mode, scene, unit) {
+    if (mode === 'time') {
+        return unit === 'h' ? { min: 0, max: 23, step: 1 } : { min: 0, max: 59, step: 5 };
+    }
+    if (scene === 'night') {
+        return unit === 'h' ? { min: 0, max: 23, step: 1 } : { min: 0, max: 59, step: 5 };
+    }
+    if (unit === 'h') return { min: 0, max: 4, step: 1 };
+    const h = Math.max(0, Math.min(4, parseInt(sleepCountdownSession && sleepCountdownSession.napDurationHoursPart, 10) || 0));
+    if (h >= 4) return { min: 0, max: 0, step: 5 };
+    if (h === 0) return { min: 5, max: 59, step: 5 };
+    return { min: 0, max: 59, step: 5 };
+}
+
+function __sdpUnitValue(mode, scene, unit) {
+    if (!sleepCountdownSession) return 0;
+    if (mode === 'time') {
+        const parts = __sleepClockParts(scene);
+        return unit === 'h' ? parts.h : parts.m;
+    }
+    const key = scene === 'nap'
+        ? (unit === 'h' ? 'napDurationHoursPart' : 'napDurationMinutesPart')
+        : (unit === 'h' ? 'nightDurationHoursPart' : 'nightDurationMinutesPart');
+    return Math.max(0, parseInt(sleepCountdownSession[key], 10) || 0);
+}
+
+/* 就地更新两行数字（时间 ⇄ 时长联动后同时刷新），不重建面板 */
+function __sdpPaint(mode, scene) {
+    if (!sleepCountdownSession) return;
+    const h = __sdpUnitValue(mode, scene, 'h');
+    const m = __sdpUnitValue(mode, scene, 'm');
+    const pad2 = (v) => (v < 10 ? '0' + v : String(v));
+    const text = (v) => (mode === 'time' ? pad2(v) : String(v));
+    const host = document.getElementById('sleepAlarmInfoSection');
+    const field = host && host.querySelector('.sdp-field[data-sdp-scene="' + scene + '"][data-sdp-mode="' + mode + '"]');
+    if (field) {
+        const hEl = field.querySelector('.sdp-num[data-sdp-unit="h"]');
+        const mEl = field.querySelector('.sdp-num[data-sdp-unit="m"]');
+        if (hEl && hEl.textContent !== text(h)) hEl.textContent = text(h);
+        if (mEl && mEl.textContent !== text(m)) mEl.textContent = text(m);
+    }
+}
+
+function __sdpWrite(mode, scene, unit, v) {
+    if (!sleepCountdownSession) return;
+    if (mode === 'time') {
+        const parts = __sleepClockParts(scene);
+        const h = unit === 'h' ? v : parts.h;
+        const m = unit === 'm' ? v : parts.m;
+        const pad2 = (n) => (n < 10 ? '0' + n : String(n));
+        const text = pad2(h) + ':' + pad2(m);
+        if (scene === 'nap') sleepCountdownSession.napTimeValue = text;
+        else sleepCountdownSession.nightTimeValue = text;
+        __sleepSyncDurationFromTime(scene);   // 时间 → 时长
+        __sdpPaint('time', scene);
+        __sdpPaint('duration', scene);
+        return;
+    }
+    if (scene === 'nap') {
+        if (unit === 'h') __sleepNapApplyHours(v); else __sleepNapApplyMinutes(v);
+        __sleepSyncTimeFromDuration(scene, getSleepNapDurationMinutesFromSession());   // 时长 → 时间
+    } else {
+        if (unit === 'h') __sleepNightApplyHours(v); else __sleepNightApplyMinutes(v);
+        const total = (parseInt(sleepCountdownSession.nightDurationHoursPart, 10) || 0) * 60
+            + (parseInt(sleepCountdownSession.nightDurationMinutesPart, 10) || 0);
+        __sleepSyncTimeFromDuration(scene, total);
+    }
+    __sdpPaint('duration', scene);
+    __sdpPaint('time', scene);
+}
+
+/* 展开：数字就在原位向上“长出”一列（无任何容器感）
+   pinned=false：长按唤起，同一根手指继续拖动，松手确认并收列；
+   pinned=true ：轻点唤起，保持展开，之后可点击选值 / 拖动 / 点外部取消 */
+function __sdpOpen(mode, scene, unit, digit, pid, startY, pinned) {
+    __sdpEnsure();
+    if (__sdpCur) {
+        __sdpCur.digit.classList.remove('picked');
+        if (__sdpCur.box) __sdpCur.box.classList.remove('open', 'closing');
+        __sdpCur = null;
+    }
+    __sdpTap = null;
+
+    const r = digit.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    // 中心行严格对齐被按数字：不做任何上下偏移、不做边界压缩，避免“数字被抬走”的观感
+    const cy0 = r.top + r.height / 2;
+
+    __sdpLayer.hidden = false;
+    __sdpCol.style.left = (cx - __SDP_COL_W / 2) + 'px';
+    __sdpCol.style.top = cy0 + 'px';
+
+    const spec = __sdpUnitSpec(mode, scene, unit);
+    const count = Math.max(0, Math.floor((spec.max - spec.min) / spec.step));
+    const raw = __sdpUnitValue(mode, scene, unit);
+    // 历史值可能不在整档上（如 07:23 的分钟）：就近归到整档后再展开，保证「滚轮显示 = 实际值」
+    const idx = __sdpClamp(Math.round((raw - spec.min) / spec.step), 0, count);
+    const val = spec.min + idx * spec.step;
+    if (val !== raw) __sdpWrite(mode, scene, unit, val);
+    const w = __sdpWheel;
+
+    w.stop();
+    w.onChange = (v) => __sdpWrite(mode, scene, unit, v);
+    w.onSettled = () => __sdpCollapse();
+    w.setRange(spec.min, spec.max, val, spec.step);
+    // 「按时间」的分钟列循环滚动：00 继续上滑接 55、50…，55 继续下滑接回 00；
+    // 「按时长」两列与「按时间」小时列保持有界
+    w.cyclic = (mode === 'time' && unit === 'm');
+    // 「按时间」是时钟显示：滚轮文字补零，与原数字（06 / 45）完全一致
+    w.format = mode === 'time' ? ((v) => (v < 10 ? '0' + v : String(v))) : null;
+    w.intro = 0;
+    w.outro = 1;
+    w.render();
+
+    digit.classList.add('picked');
+    const box = digit.closest('.sdp-box');
+    if (box) { box.classList.remove('closing'); box.classList.add('open'); }   // 竖线 240ms 拉长到 26px / 浓度 1
+    __sdpCur = {
+        mode: mode, scene: scene, unit: unit, digit: digit, box: box,
+        pinned: !!pinned, origin: raw, closing: false,
+        cx: cx, cy0: cy0
+    };
+    if (pinned) {
+        // 轻点唤起：保持展开，接收后续点击/拖动；不启动拖动
+        __sdpLayer.classList.add('sdp-live');
+    } else {
+        __sdpLayer.classList.remove('sdp-live');
+        w.startDrag(pid, startY);
+    }
+
+    __sdpTween(320, __sdpEaseOutCubic, (e) => {
+        w.intro = e;
+        w.render();
+    }, () => { if (__sdpWheel) __sdpWheel.intro = 1; });
+    __sdpHaptic(6);
+}
+
+/* 命中检测：按固定行距几何换算（不受展开动画/磁吸影响），返回槽位序号 0..10，未命中 -1 */
+function __sdpSlotIndexAt(x, y) {
+    const cur = __sdpCur;
+    const w = __sdpWheel;
+    if (!cur || !w || cur.cy0 === undefined) return -1;
+    if (Math.abs(x - cur.cx) > __SDP_COL_W / 2) return -1;
+    const i = Math.round(__SDP_HALF - (y - cur.cy0) / __SDP_ROW_H);
+    if (i < 0 || i > __SDP_HALF * 2) return -1;
+    if (Math.abs(__SDP_HALF - i) > 2.5) return -1;          // 只接受可见的 ±2 行
+    const raw = Math.round(w.pos) - __SDP_HALF + i;
+    if (!w.cyclic && (raw < 0 || raw > w.count)) return -1; // 有界列越界行不可点
+    return i;
+}
+
+/* 轻点选中：把点中的那一格写为当前值，随后收起确认（点中心原数字＝值不变） */
+function __sdpPickSlot(i) {
+    const cur = __sdpCur;
+    const w = __sdpWheel;
+    if (!cur || !w) { __sdpCollapse(); return; }
+    if (i < 0) { __sdpCancel(); return; }         // 点在数字外：等同取消
+    const rawIdx = Math.round(w.pos) - __SDP_HALF + i;
+    const val = w.valueAt(w.wrap(rawIdx));
+    if (val !== __sdpUnitValue(cur.mode, cur.scene, cur.unit)) {
+        __sdpWrite(cur.mode, cur.scene, cur.unit, val);
+        __sdpAudio.click(1);
+        __sdpHaptic(4);
+    }
+    __sdpCollapse();
+}
+
+/* 取消：恢复展开前的原值（不确认、不触发跨格反馈） */
+function __sdpCancel() {
+    const cur = __sdpCur;
+    if (!cur || cur.closing) return;
+    if (__sdpWheel) __sdpWheel.stop();
+    if (cur.origin !== undefined && cur.origin !== null) {
+        const now = __sdpUnitValue(cur.mode, cur.scene, cur.unit);
+        if (now !== cur.origin) __sdpWrite(cur.mode, cur.scene, cur.unit, cur.origin);
+    }
+    __sdpCollapse();
+}
+
+/* 收回：整列向被按数字聚拢并淡出，随后原数字淡回 */
+function __sdpCollapse() {
+    const cur = __sdpCur;
+    if (!cur || cur.closing) return;
+    cur.closing = true;
+    __sdpTap = null;
+    // 竖线 160ms 缩回闭合尺寸（与整列 220ms 收尽同时进行）
+    if (cur.box) cur.box.classList.add('closing');
+    if (__sdpLayer) __sdpLayer.classList.remove('sdp-live');
+    const w = __sdpWheel;
+    if (!w) { __sdpCur = null; __sdpLayer && (__sdpLayer.hidden = true); return; }
+    w.stop();
+    const digit = cur.digit;
+    __sdpTween(220, __sdpEaseInQuad, (e) => {
+        w.outro = 1 - e;
+        w.render();
+    }, () => {
+        __sdpLayer.hidden = true;
+        w.outro = 1;
+        w.intro = 1;
+        if (cur.box) cur.box.classList.remove('open', 'closing');
+        if (__sdpTickTrail) { clearTimeout(__sdpTickTrail); __sdpTickTrail = null; }
+        if (digit) {
+            digit.classList.remove('picked');
+            digit.classList.add('sdp-settle');
+            setTimeout(() => digit.classList.remove('sdp-settle'), 280);
+        }
+        __sdpCur = null;
+    });
+}
+
+/* 立即收起（面板重建 / 弹窗关闭）：不做动画，直接复位 */
+function __sdpAbort() {
+    const cur = __sdpCur;
+    __sdpCur = null;
+    __sdpTap = null;
+    if (__sdpWheel && __sdpWheel.stop) __sdpWheel.stop();
+    if (__sdpWheel) { __sdpWheel.intro = 1; __sdpWheel.outro = 1; }
+    if (cur && cur.digit) cur.digit.classList.remove('picked');
+    if (cur && cur.box) cur.box.classList.remove('open', 'closing');
+    if (__sdpLayer) { __sdpLayer.hidden = true; __sdpLayer.classList.remove('sdp-live'); }
+}
+
+/* 遮挡处理：中心行钉死在被按数字原位，不做整列上抬。
+   手指遮挡当前值时，靠上下相邻值（±1）实时可见来判断位置；
+   选中行加粗高亮，松手后原数字立即原位淡回。 */
+
+/* 绑定：小时/分钟各自独立长按；同一次触摸内完成全部动作 */
+function __sdpBindDigits(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('.sdp-num').forEach((el) => {
+        if (el.dataset.sdpBound === '1') return;
+        el.dataset.sdpBound = '1';
+
+        const field = el.closest('.sdp-field');
+        const scene = field && field.dataset.sdpScene;
+        const mode = (field && field.dataset.sdpMode) || 'duration';
+        const unit = el.dataset.sdpUnit;
+        if (!scene || (unit !== 'h' && unit !== 'm')) return;
+
+        let timer = 0, sx = 0, sy = 0, pid = null, live = false;
+
+        const clearPress = () => {
+            if (timer) { clearTimeout(timer); timer = 0; }
+            el.classList.remove('pressing');
+        };
+
+        el.addEventListener('pointerdown', (e) => {
+            if (e.button !== undefined && e.button !== 0) return;
+            __sdpAudio.init();                  // 用户手势内解锁音频
+            sx = e.clientX; sy = e.clientY; pid = e.pointerId; live = false;
+            el.classList.remove('pressing');
+            void el.offsetWidth;                // 重启动进度线
+            el.classList.add('pressing');
+            try { el.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+            e.preventDefault();
+
+            timer = setTimeout(() => {
+                timer = 0;
+                el.classList.remove('pressing');
+                live = true;                    // 关键：同一根手指继续用，不抬手
+                __sdpOpen(mode, scene, unit, el, pid, sy);
+            }, __SDP_LONG_PRESS);
+        });
+
+        el.addEventListener('pointermove', (e) => {
+            if (e.pointerId !== pid) return;
+            if (!live) {
+                if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) clearPress();
+                return;
+            }
+            if (__sdpWheel) __sdpWheel.moveDrag(pid, e.clientY);
+        });
+
+        const release = (e, cancelled) => {
+            if (e && e.pointerId !== pid) return;
+            if (!live) {
+                // 短按（未满 420ms 且未移出 8px）→ 轻点唤起并保持展开
+                const isTap = !cancelled && !!timer && (!e || Math.hypot(e.clientX - sx, e.clientY - sy) <= 8);
+                if (timer) clearPress();
+                const tapPid = pid;
+                pid = null;
+                if (isTap) __sdpOpen(mode, scene, unit, el, tapPid, sy, true);
+                return;
+            }
+            live = false;
+            pid = null;
+            if (__sdpWheel) __sdpWheel.endDrag();   // 松手即确定：吸附/惯性结束后自动收列
+        };
+
+        el.addEventListener('pointerup', (e) => release(e, false));
+        el.addEventListener('pointercancel', (e) => release(e, true));
+        el.addEventListener('lostpointercapture', (e) => {
+            if (live) release(e); else if (timer) clearPress();
+        });
+
+        // 键盘兜底：方向键逐格（上=减小），与上滑方向一致
+        el.addEventListener('keydown', (e) => {
+            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+            e.preventDefault();
+            const spec = __sdpUnitSpec(mode, scene, unit);
+            const count = Math.max(0, Math.floor((spec.max - spec.min) / spec.step));
+            const curV = __sdpUnitValue(mode, scene, unit);
+            const idx = __sdpClamp(Math.round((curV - spec.min) / spec.step) + (e.key === 'ArrowUp' ? -1 : 1), 0, count);
+            const next = spec.min + idx * spec.step;
+            if (next !== curV) {
+                __sdpWrite(mode, scene, unit, next);
+                __sdpAudio.click(1);
+                __sdpHaptic(4);
+            }
+        });
+    });
+}

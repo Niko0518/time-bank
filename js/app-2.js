@@ -1027,7 +1027,7 @@ function showSystemTaskHistory(taskName, typeKey = 'earn', fromPie = false) {
                     if (bedtimeMs && wakeTimeMs) {
                         const bedDate = new Date(bedtimeMs);
                         const wakeDate = new Date(wakeTimeMs);
-                        title = `💤 ${bedDate.toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})} ~ ${wakeDate.toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})}`;
+                        title = `💤 ${formatTimeHM(bedDate)} ~ ${formatTimeHM(wakeDate)}`;
                     } else {
                         title = durationMins ? `💤 小睡 ${durationMins}分钟` : '💤 小睡';
                     }
@@ -1038,7 +1038,7 @@ function showSystemTaskHistory(taskName, typeKey = 'earn', fromPie = false) {
                     if (bedtimeMs && wakeTimeMs) {
                         const bedDate = new Date(bedtimeMs);
                         const wakeDate = new Date(wakeTimeMs);
-                        title = `${bedDate.toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})} ~ ${wakeDate.toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})}`;
+                        title = `${formatTimeHM(bedDate)} ~ ${formatTimeHM(wakeDate)}`;
                     } else {
                         title = '睡眠结算';
                     }
@@ -1046,7 +1046,7 @@ function showSystemTaskHistory(taskName, typeKey = 'earn', fromPie = false) {
                     if (durationMins) {
                         const hours = Math.floor(durationMins / 60);
                         const mins = durationMins % 60;
-                        detail = `睡眠 ${hours}小时${mins > 0 ? mins + '分' : ''}`;
+                        detail = `睡眠 ${hours}小时${mins > 0 ? mins + '分钟' : ''}`;
                     }
                 }
             }
@@ -1257,7 +1257,7 @@ function filterSystemHistoryByDate(dateStr) {
                     if (bedtimeMs && wakeTimeMs) {
                         const bedDate = new Date(bedtimeMs);
                         const wakeDate = new Date(wakeTimeMs);
-                        title = `💤 ${bedDate.toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})} ~ ${wakeDate.toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})}`;
+                        title = `💤 ${formatTimeHM(bedDate)} ~ ${formatTimeHM(wakeDate)}`;
                     } else {
                         title = durationMins ? `💤 小睡 ${durationMins}分钟` : '💤 小睡';
                     }
@@ -1268,7 +1268,7 @@ function filterSystemHistoryByDate(dateStr) {
                     if (bedtimeMs && wakeTimeMs) {
                         const bedDate = new Date(bedtimeMs);
                         const wakeDate = new Date(wakeTimeMs);
-                        title = `${bedDate.toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})} ~ ${wakeDate.toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})}`;
+                        title = `${formatTimeHM(bedDate)} ~ ${formatTimeHM(wakeDate)}`;
                     } else {
                         title = '睡眠结算';
                     }
@@ -1276,7 +1276,7 @@ function filterSystemHistoryByDate(dateStr) {
                     if (durationMins) {
                         const hours = Math.floor(durationMins / 60);
                         const mins = durationMins % 60;
-                        detail = `睡眠 ${hours}小时${mins > 0 ? mins + '分' : ''}`;
+                        detail = `睡眠 ${hours}小时${mins > 0 ? mins + '分钟' : ''}`;
                     }
                 }
             }
@@ -1690,7 +1690,7 @@ function renderTaskCards(taskList, options = {}) {
                 if (task.type === 'continuous_redeem') {
                     usedDisplay = Math.round(usedRaw / 60);
                     quotaDisplay = quota;
-                    unit = '分';
+                    unit = '分钟';
                 } else {
                     usedDisplay = usedRaw;
                     quotaDisplay = quota;
@@ -1698,11 +1698,11 @@ function renderTaskCards(taskList, options = {}) {
                 }
                 const ratio = quotaDisplay > 0 ? usedDisplay / quotaDisplay : 0;
                 if (ratio > 1) {
-                    statusDetails += ` <span class="task-completion-count status-red">超额 ${usedDisplay}/${quotaDisplay}${unit}</span>`;
+                    statusDetails += ` <span class="task-completion-count task-completion-count--quota status-red">超额 ${usedDisplay}/${quotaDisplay}${unit}</span>`;
                 } else if (ratio >= 0.8) {
-                    statusDetails += ` <span class="task-completion-count status-orange">额度 ${usedDisplay}/${quotaDisplay}${unit}</span>`;
+                    statusDetails += ` <span class="task-completion-count task-completion-count--quota status-orange">额度 ${usedDisplay}/${quotaDisplay}${unit}</span>`;
                 } else {
-                    statusDetails += ` <span class="task-completion-count status-blue">额度 ${usedDisplay}/${quotaDisplay}${unit}</span>`;
+                    statusDetails += ` <span class="task-completion-count task-completion-count--quota status-blue">额度 ${usedDisplay}/${quotaDisplay}${unit}</span>`;
                 }
             } else if (isAbstinence) {
                 const used = periodInfoToday.currentCount;
@@ -3366,7 +3366,7 @@ function updateFormForTaskType() {
             }
             // 计时类用 placeholder 提示分钟单位
             if (targetCountInput) {
-                targetCountInput.placeholder = taskType === 'continuous_redeem' ? '额度，分' : '额度，次';
+                targetCountInput.placeholder = taskType === 'continuous_redeem' ? '额度，分钟' : '额度，次';
             }
             // [v7.24.0] 习惯戒除不显示奖励和计划持续周期
             if (dailyLimitGroup) dailyLimitGroup.classList.add('hidden');
@@ -3850,7 +3850,7 @@ function toggleHabitSettings(forceState) {
     document.getElementById('habitSettingsGroup').classList.toggle('hidden', !isHabit); 
     document.getElementById('habitSettingsGroup').style.marginBottom = isHabit ? '24px' : '0';
     const fixedTimeLabel = document.getElementById('fixedTimeLabel'); 
-    if(fixedTimeLabel) fixedTimeLabel.textContent = isHabit ? '基础奖励 (分) *' : '奖励时间 (分) *'; 
+    if(fixedTimeLabel) fixedTimeLabel.textContent = isHabit ? '基础奖励 (分钟) *' : '奖励时间 (分钟) *'; 
     toggleRecurringReminderVisibility(); 
 }
 function toggleReminderSettings(forceState) { 
@@ -4263,14 +4263,14 @@ function addHabitRewardRule(rule = null) {
                 <label class="form-label-small">⭐ 奖励时长</label>
                 <div class="input-with-suffix">
                     <input type="number" class="form-input reward-value" placeholder="0" value="${displayValue}" oninput="updateRewardCardDesc(this)">
-                    <span class="input-suffix-text">分</span>
+                    <span class="input-suffix-text">分钟</span>
                 </div>
             </div>
         </div>
         <div class="reward-limit-container ${type === 'fixed' ? 'hidden' : ''}" style="margin-top: 8px; background: rgba(0,0,0,0.03); padding: 8px; border-radius: 4px;">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
                 <label class="form-label-small" style="margin:0;">📈 设定递增上限</label>
-                <label class="switch" style="transform: scale(0.8);">
+                <label class="switch">
                     <input type="checkbox" class="reward-limit-toggle" ${hasLimit ? 'checked' : ''} onchange="toggleRewardLimitInput(this)">
                     <span class="slider"></span>
                 </label>
@@ -4278,7 +4278,7 @@ function addHabitRewardRule(rule = null) {
             <div class="limit-input-wrapper ${hasLimit ? '' : 'hidden'}">
                 <div class="input-with-suffix">
                     <input type="number" class="form-input reward-limit-value" placeholder="封顶时长" value="${limit}">
-                    <span class="input-suffix-text">分</span>
+                    <span class="input-suffix-text">分钟</span>
                 </div>
             </div>
         </div>
@@ -4351,9 +4351,9 @@ function updateRewardCardDesc(element) {
     const descEl = card.querySelector('.reward-desc-text');
     
     if (type === 'fixed') {
-        descEl.textContent = `第 ${start} 期起获得 ${value} 分`;
+        descEl.textContent = `第 ${start} 期起获得 ${value} 分钟`;
     } else {
-        descEl.textContent = `第 ${start} 期起获得 期数 × ${value} 分`;
+        descEl.textContent = `第 ${start} 期起获得 期数 × ${value} 分钟`;
     }
 }
 function setTimePreset(fieldId, seconds) { document.getElementById(fieldId).value = seconds; }
@@ -4995,7 +4995,8 @@ async function completeTask(taskId, fromVoice = false) {
 function formatNotifyClock(ms) {
     if (typeof ms !== 'number' || !isFinite(ms) || ms <= 0) return '—:—';
     const d = new Date(ms);
-    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    // [v9.43.1] 时间点统一「HH点MM分」
+    return String(d.getHours()).padStart(2, '0') + '点' + String(d.getMinutes()).padStart(2, '0') + '分';
 }
 // 持续类计时信息：由结束时刻 + 实际计时秒数 + 暂停历史反推墙钟起始时刻（start~end 含暂停区间）
 function buildRunTiming(endMs, rawSeconds, pauseHistory) {
@@ -6285,8 +6286,9 @@ async function stopTask(taskId, fromVoice = false) {
             const seconds = totalSeconds % 60;
             let timeStr = '';
             if (hours > 0) timeStr += `${hours}小时`;
-            if (minutes > 0) timeStr += `${minutes}分`;
+            if (minutes > 0) timeStr += `${minutes}分钟`;
             if (seconds > 0 || timeStr === '') timeStr += `${seconds}秒`;
+            if (timeStr === '0秒') timeStr = '0分钟';
             let earnedTimeDescription = ` (${timeStr} × ${task.multiplier})`;
             const targetMet = task.type === 'continuous_target' && (runningTask.achieved || totalSeconds >= task.targetTime);
 
@@ -6329,7 +6331,7 @@ async function stopTask(taskId, fromVoice = false) {
             const finalCost = prePenaltySeconds;
 
             // [v7.31.1] 修复：格式化时长为可读格式（xx分xx秒）
-            const formattedDuration = formatTimeNoSeconds(totalSeconds).replace(/小时0分$/, '小时');
+            const formattedDuration = formatTimeNoSeconds(totalSeconds).replace(/小时0分钟$/, '小时');
 
             // 构建描述文本
             let timeDesc = '';
@@ -6340,13 +6342,13 @@ async function stopTask(taskId, fromVoice = false) {
                 if (overMins > 0 && withinMins > 0) {
                     // 情况2：部分额度内，部分额度外
                     const withinPercent = Math.round((spendCalc.quotaWithinSeconds || 0) / totalSeconds * 100);
-                    timeDesc = ` (额度内${withinMins}分×50% + 超出${overMins}分×200%)`;
+                    timeDesc = ` (额度内${withinMins}分钟×50% + 超出${overMins}分钟×200%)`;
                 } else if (overMins > 0) {
                     // 情况3：完全额度外
-                    timeDesc = ` (超出${overMins}分×200%)`;
+                    timeDesc = ` (超出${overMins}分钟×200%)`;
                 } else {
                     // 情况1：完全额度内
-                    timeDesc = ` (额度内${withinMins}分×50%)`;
+                    timeDesc = ` (额度内${withinMins}分钟×50%)`;
                 }
             } else if (spendCalc.mode === 'dynamic') {
                 const dynPct = Math.round(spendCalc.dynamicRatePercent || 0);
@@ -6488,7 +6490,7 @@ async function redeemTask(taskId) {
         const preHolidayCost = Math.floor(quotaCost * spendMult);
         const finalCost = preHolidayCost;
         const penaltyDesc = isNegativeBalance ? ' (负余额预警)' : '';
-        let description = `兑换项目: ${task.name} (${formatTimeNoSeconds(baseCost).replace(/小时0分$/, '小时')})${quotaDesc}`;
+        let description = `兑换项目: ${task.name} (${formatTimeNoSeconds(baseCost).replace(/小时0分钟$/, '小时')})${quotaDesc}`;
 
         // [v9.17.2] 拉起关联应用：PWA 走 appScheme，Android 走原生 launchApp
         launchAssociatedApp(task);
@@ -7273,7 +7275,7 @@ async function saveBackdate(event) {
             } else {
                 amount = task.consumeTime;
             }
-            description += ` (${formatTimeNoSeconds(task.consumeTime).replace(/小时0分$/, '小时')})${backdateQuotaDesc}`;
+            description += ` (${formatTimeNoSeconds(task.consumeTime).replace(/小时0分钟$/, '小时')})${backdateQuotaDesc}`;
             const netChangeSinceThen = transactions
                 .filter(t => new Date(t.timestamp) > backdateTimestamp)
                 .reduce((sum, t) => sum + (t.type === 'earn' ? t.amount : -t.amount), 0);
@@ -7294,9 +7296,9 @@ async function saveBackdate(event) {
             const seconds = totalSeconds % 60;
             let timeStr = '';
             if (hours > 0) timeStr += `${hours}小时`;
-            if (minutes > 0) timeStr += `${minutes}分`;
+            if (minutes > 0) timeStr += `${minutes}分钟`;
             if (seconds > 0 && hours === 0) timeStr += `${seconds}秒`; // 有小时时不显示秒
-            if (timeStr === '') timeStr = '0秒';
+            if (timeStr === '') timeStr = '0分钟';
             description += ` (${timeStr} × ${task.multiplier})`;
             if (task.type === 'continuous_target' && totalSeconds >= task.targetTime && task.bonusReward > 0) {
                 amount += task.bonusReward;
@@ -7327,20 +7329,20 @@ async function saveBackdate(event) {
             const seconds = totalSeconds % 60;
             let timeStr = '';
             if (hours > 0) timeStr += `${hours}小时`;
-            if (minutes > 0) timeStr += `${minutes}分`;
+            if (minutes > 0) timeStr += `${minutes}分钟`;
             if (seconds > 0 && hours === 0) timeStr += `${seconds}秒`; // 有小时时不显示秒
-            if (timeStr === '') timeStr = '0秒';
+            if (timeStr === '') timeStr = '0分钟';
             description += ` (${timeStr} × ${task.multiplier})`;
             // [v9.34.1] 配额拆解描述与正常消费一致（三种情况：部分额度内、完全超出、完全额度内）
             if (backdateSpendCalc?.mode === 'quota') {
                 const withinMins = Math.round((backdateSpendCalc.quotaWithinSeconds || 0) / 60);
                 const overMins = Math.round((backdateSpendCalc.quotaOverSeconds || 0) / 60);
                 if (overMins > 0 && withinMins > 0) {
-                    description += ` (额度内${withinMins}分×50% + 超出${overMins}分×200%)`;
+                    description += ` (额度内${withinMins}分钟×50% + 超出${overMins}分钟×200%)`;
                 } else if (overMins > 0) {
-                    description += ` (超出${overMins}分×200%)`;
+                    description += ` (超出${overMins}分钟×200%)`;
                 } else {
-                    description += ` (额度内${withinMins}分×50%)`;
+                    description += ` (额度内${withinMins}分钟×50%)`;
                 }
             } else if (backdateSpendCalc?.mode === 'dynamic') {
                 const dynPct = Math.round(backdateSpendCalc.dynamicRatePercent || 0);

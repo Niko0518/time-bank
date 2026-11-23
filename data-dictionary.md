@@ -42,7 +42,7 @@
 | `timeSource` | string | 时刻来源：`live` / `user` / `estimated` / `auto` / `device`（设备实测，见第 4 节） |
 | `timePrecision` | string | 时刻精度：`exact` / `minute` / `date` / `derived` |
 | `type` | string | `earn`（赚取）/ `spend`（消耗）。**`amount` 恒为正数**，方向由本字段决定 |
-| `amount` | number | 结算后的金额（秒）。**含额度定价与倍率，不可当作时长使用** |
+| `amount` | number | 结算后的金额（秒）。**含额度定价与倍率，不可当作时长使用**。可为 `0`（如未达标小睡：记录产生但不发奖励，`sleepData.details.metTarget=false`），余额增减为 0 |
 | `quantitySeconds` | number \| null | **不含任何倍率**的原始量（秒）；无原始量时为 `null` |
 | `durationSource` | string \| null | 原始量来源：`timer`（系统计时）/ `user`（用户填写或配置）/ `auto`（系统推算，如自动补录） |
 | `balanceAfter` | number \| null | 该笔入账后的**本地**余额（秒）。**仅 2026-09-26 起的新记录写入**；可能带临时偏差，见第 7 节第 9 条 |
@@ -153,7 +153,7 @@
 | kind | 识别方式 | 含义 | 处理建议 |
 |------|----------|------|----------|
 | `sleep_night` | `sleepData.sleepType === 'night'` | 夜间睡眠结算 | `entryMode='auto'`（系统结算），`timeSource` 反映时刻来源：`manualEntry=true` → `user`，否则 `live`。**「入睡时刻」= 用户点击入睡、放下手机的时刻，不是真正睡着时刻**。`occurredAt` = 入睡时刻；**夜晚归属**：若入睡时刻的本地小时 < 12，则该夜归属到**前一天**（例：9/25 00:44 入睡 → 该夜为 9/24 的夜）。**老格式（无 `sleepData`）**：入睡时刻从 `description` 解析（如 `😴 夜间睡眠: 23:26~06:15`），`occurredAt` = 解析出的入睡时刻、`timeSource='user'`、`timePrecision='exact'`。**归属日统一为「醒来日」**（如 `23:26~06:15` 记在**醒来那天**）；若要按"这一夜"聚合，用 `businessDate − 1 天` |
-| `sleep_nap` | `sleepData.sleepType === 'nap'` | 日间小睡 | 与夜间睡眠独立结算；不含 `plannedBedtime` 等字段 |
+| `sleep_nap` | `sleepData.sleepType === 'nap'` | 日间小睡 | 与夜间睡眠独立结算；不含 `plannedBedtime` 等字段。**记录与奖励已脱钩**：用户手动结束 / 手动补录的小睡**无论是否达到目标时长都会产生记录**，未达标时 `amount = 0`（不发放奖励，余额不受影响），是否达标见 `sleepData.details.metTarget`（`true`/`false`）。**统计小睡次数请按类型（`sleepType === 'nap'`）计数，不要用 `amount > 0` 过滤**，否则会漏掉未达标小睡 |
 | `sleep_device` | `sleepData.source === 'device'` | **实际睡眠数据**（v9.41.0 引入）：用户从外部设备导入的真实入睡 / 醒来时刻（术语：**记录睡眠**＝用户给的时刻，**实际睡眠**＝设备给的时刻） | 恒有 `entryMode='import'`、`timeSource='device'`、`timePrecision='exact'`；归属日同 `sleep_night`（按醒来日）。<br>**与同夜 `sleep_night` 平级并存、互为参考**：一夜最多两条睡眠记录（`sleep_night`＝记录睡眠；`sleep_device`＝实际睡眠），其中**只有一条计奖**（`isReference` 不为 `true`，金额按睡眠规则结算），另一条是参考轨（`isReference = true`、`amount = 0`，不参与统计）。<br>**哪条计奖由 App 设置「奖励依据」决定**：`record`（默认）＝记录睡眠优先；`actual`＝实际睡眠优先；**依据那条不存在时回退用另一条**（例如只导入了实际数据、没有记录睡眠 → 该条照样计奖）。<br>⚠️ **同一夜的两条记录里"哪条有金额"取决于用户设置，绝不能把两条金额相加**（会重复计夜）。<br>**分析建议**：做睡眠时长 / 质量分析优先用 `sleep_device`（时刻更准）；做"记账口径"分析用 `isReference` 不为 `true` 的那条 |
 | `interest` | `isSystem && systemType === 'interest'` | 余额利息（按日利率结算，整日累计） | 非用户行为，行为分析应排除；`occurredAt=null`、`timePrecision='date'`（`timestamp` 为昨日 23:59 占位值） |
 | `screen_time` | `isSystem && systemType === 'screen-time'` | 屏幕时间消耗（整日累计） | 系统扣减项；`occurredAt=null`、`timePrecision='date'`（`timestamp` 为当日 23:00 占位值） |
