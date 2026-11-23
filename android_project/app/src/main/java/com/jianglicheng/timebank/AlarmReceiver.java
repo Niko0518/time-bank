@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
@@ -15,7 +16,13 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 
+import org.json.JSONObject;
+
 public class AlarmReceiver extends BroadcastReceiver {
+    // [v9.42.x-sync] 睡眠类闹钟的固定 ID（与 www/js/app-sleep.js 的 ALARM_ID_NAP / ALARM_ID_SLEEP 一致）
+    private static final int ALARM_ID_NAP = 2;
+    private static final int ALARM_ID_SLEEP = 3;
+
     @Override
     public void onReceive(Context context, Intent intent) {
         String action = intent.getAction();
@@ -29,6 +36,14 @@ public class AlarmReceiver extends BroadcastReceiver {
             String title = intent.getStringExtra("title");
             String message = intent.getStringExtra("message");
             int alarmId = intent.getIntExtra("alarmId", 0);
+
+            // [v9.42.x-sync] 睡眠类闹钟只允许在发起端本机发声。
+            // 非发起端（本机 sleepState.remoteAdopted=true）即便 AlarmManager 里还留有旧构建排定的
+            // PendingIntent，也在触发点直接丢弃 —— 铃声、振动、通知一律不出现。
+            if (isAlarmTrigger && (alarmId == ALARM_ID_NAP || alarmId == ALARM_ID_SLEEP) && isRemoteAdoptedSleep(context)) {
+                android.util.Log.d("TimeBank", "[Sleep] 非发起端忽略睡眠闹钟 id=" + alarmId);
+                return;
+            }
             
             android.util.Log.d("TimeBank", "Showing alarm notification: " + title + " (alarmId=" + alarmId + ")");
 
@@ -40,6 +55,19 @@ public class AlarmReceiver extends BroadcastReceiver {
             if (highPriority) {
                 vibrateDevice(context);
             }
+        }
+    }
+
+    // [v9.42.x-sync] 读取本机睡眠状态，判断当前睡眠是否由其他设备发起（本机只是状态接管端）
+    // 数据来源：WebAppInterface.saveSleepStateNative 写入的 TimeBankSettings / sleepState
+    private boolean isRemoteAdoptedSleep(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences("TimeBankSettings", Context.MODE_PRIVATE);
+            String json = prefs.getString("sleepState", "");
+            if (json == null || json.isEmpty()) return false;
+            return new JSONObject(json).optBoolean("remoteAdopted", false);
+        } catch (Exception e) {
+            return false;   // 解析失败按"发起端"处理，不误伤本机正常闹钟
         }
     }
 

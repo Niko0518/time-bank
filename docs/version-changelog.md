@@ -4,6 +4,51 @@
 >
 > 用户-facing 的精简版本请见 `index.html` 关于页。
 
+## v9.43.0 (2026-11-22) — 入睡闹钟：长按数字就地滚轮（按时长 / 按时间共用一套）· 分钟步长统一 5
+
+### A. 交互组件：单列数字滚轮（app-sleep.js · `SleepDurationWheel`）
+1. 「准备入睡」卡片的小睡/夜间闹钟，「按时长」与「按时间」的小时、分钟全部改为**长按数字就地展开**：同一根手指内完成长按→展开→滑动→松手确定，无弹窗、无遮罩、无确认按钮。
+2. **只有一份滚轮实现**：`__sdpOpen(mode, scene, unit, …)` 由字段的 `data-sdp-mode` 分派；「按时间」仅复用 `setRange/format` 与 `__sdpWrite` 的时间字符串读写，未复制第二套逻辑。
+3. 滚轮坐标制为**格号**（`count = (max-min)/step`），`checkTick()` 按跨越格数补发 tick；非长列表限速 `vCap = 0.05 格/ms`（≈每帧 1 格），快速甩动不出现数值成段跳变或漏格；音效/振动仍是「每跨一格」触发（32ms 节流 + 窗口末补发）。
+
+### B. 两套模式数字对齐（main.css）
+4. `.sdp-field` 统一为 `grid-template-columns: 54px 34px 54px 34px`：时长模式「数字 / 小时 / 数字 / 分」，时间模式「数字 / : / 数字 / 空」。列宽与顺序一致 → 切换模式时小时位、分钟位、分隔位坐标完全重合，长按展开锚点（`getBoundingClientRect` 中心）也随之一致；`.sdp-field .sdp-num` 改为 `width:100%; margin:0`，消除原 `-2px` 外边距带来的偏移。
+5. 「按时间」数字补零显示（`06 / 45`），滚轮新增可选 `format` 钩子做同样补零，展开前后文本形态不变。
+
+### C. 步长与最小值（口径变更）
+6. 分钟列统一 **5 分钟一格**（夜间按时长、小睡按时长、按时间三处一致）；小时列仍 1 小时一格。
+7. **小睡最小总时长由 10 分钟恢复为 5 分钟**（6 处 clamp 回改），5 分钟档可直接表达，不再需要特例。
+8. 「按时间」分钟粒度由原 `<input type="time">` 默认的 1 分钟改为 5 分钟（本次明确要求）；若历史时刻不在 5 分钟档上（如 07:23），展开时就近归整为 07:25 并写回，保证「滚轮显示 = 实际值」。
+9. 小睡 4 小时仍锁 0 分；0 小时时分钟列从 5 起。
+
+### D. 性能
+10. 仍只对数字槽位做 `transform/opacity` 合成层动画，不对带 `backdrop-filter` 的卡片做缩放或逐帧布局；面板重建前 `__sdpAbort()` 安全掐断进行中的展开。
+
+### E. 睡眠报告表与时间口径（app-sleep.js · app-reports.js）
+11. 报告表「计划 / 记录」两列改为同构（`sleepCardTableHtml`）；来源列跟随**计奖那条**的实际来源显示「记录」或「实际」，末列「结果」→「差值」（差值恒为 实际 − 记录）。
+12. 数据区统一英文短写法 `22:30` / `8h15m` / `±35m`（表格、卡片条形起止、图表轴标签、报告抬头、近 7 日、总分）；成句说明仍用「点 / 分钟」。展示函数 `formatTimeHM()` 改为「HH点MM分」。
+13. 导入实际睡眠弹窗**不再预填**记录睡眠值（原会把记录时刻当设备读数保存）；说明弹窗「彩色条」文案纠正为与实际条一致。
+
+### F. 「分」→「分钟」全量统一（写侧 + 读侧）
+14. 展示与交易 `description` 写入侧统一：时长「小时 / 分钟」、时刻「点 / 分」；覆盖 `stopTask` / `redeemTask` / `saveBackdate` / 额度分段描述 / 屏幕时间 / 习惯奖励 / AI prompt / 时间流轴标签。
+15. **读侧正则全部兼容新旧两种写法**（`tbParseQuantitySeconds`、`parseTimeFromDescription`、`parseTransactionDescription` 的分段与倍率、`parseLegacySleepRange`），保证 4000+ 条历史 `xh xm` 记录时长反解、余额与 `checksum` 不受影响；`parseLegacySleepRange` 同时兼容「02:05~10:17」与「2点05分~10点17分」。
+16. 窄位（饼图中心 / 角标 / 统计卡）保留 `8h15m` 紧凑写法，统一走 `formatTimeForPie`，同一界面不混排。
+
+### G. 滑动开关规格统一（main.css）
+17. `.switch` 统一 42×24、滑块 18px、行程 18px、过渡 0.18s；补 `[data-theme="dark"]` 与 `body.glass-mode` 未选中轨道色；删除习惯奖励里 `transform: scale(0.8)` 的旧写法（缩放会让滑块与轨道边缘发虚）。
+
+### H. 「通透强度」滑块失效修复（app-reports.js `_applyGlassTokens`）
+18. **根因（两处叠加）**：① 循环引用已删除的 `liquidAlpha` → 每次调用抛 `ReferenceError`，在第一个 token 处中断，五层 token 全部停止更新；② `blur` 丢失 `px` 单位 → `--g*-blur` 写成无单位数字，`backdrop-filter` 整条声明被浏览器丢弃。
+19. 修复：恢复 `name === 'blur' ? v.toFixed(1)+'px' : …`；新增 `getGlassStrengthPercent()` 读取档位，避免 `0 || 90` 把 0% 档弹回 90%。
+
+### I. 液态玻璃第四态下线
+20. 删除 `js/liquid-glass.js`、`liquid-glass` 主题 / 卡片风格 / 设置入口与相关分支；卡片视觉回归纯色 / 渐变 / 通透三态，`CACHE_NAME` 加 `-nolg` 后缀确保旧缓存淘汰。
+
+### J. 本轮一并入库的云端与原生改动（此前会话完成，尚未提交）
+21. `tbMutation` 新增 `saveProfileMerge`：仅允许 `sleepSettingsShared.*` 白名单标量字段按点路径 `update`，两端同改不同项不再互相覆盖；兼容历史 `{ $set: … }` 包装体；前端 `DAL.saveProfileFields()` 对接。
+22. 睡眠增量对账补拉 `tb_profile`；Watch `init` 快照也应用睡眠状态 / 设置（断连重连后无需等下一次写入）。
+23. `AndroidManifest` 补 `ACCESS_NOTIFICATION_POLICY`（不声明则系统「勿扰访问」列表不显示本应用）；开机自启以 SharedPreferences 为唯一权威源并迁移旧 localStorage 值；`BootReceiver` 加日志与 `startActivity` 异常捕获；保活常驻通知文案中文化；TimeBot 新增总开关（关闭后不加载引擎 / 不播动画）。
+
 ## v9.42.1 (2026-11-03) — 通知治理（白名单 gate + 双开关）· 睡眠奖惩锚点算法 C · 跨设备完成通知 · 保活冷启动 FATAL 修复 · 原生四项
 
 ### A. showNotification gate 缺陷与白名单重构（app-reports.js）

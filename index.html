@@ -9,7 +9,7 @@
       Do NOT update the version number in <title> or any other place.
       The user designates the version number at the START of an update cycle.
     -->
-    <title>时间银行 - Time Bank v9.42.1</title>
+    <title>时间银行 - Time Bank v9.43.0</title>
 
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231a2744'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='20' fill='white'%3E⏳%3C/text%3E%3C/svg%3E">
     <link rel="manifest" href="manifest.json">
@@ -50,8 +50,7 @@
                 'sky-blue': { bgLight: '#0288d1', bgDark: '#01579b', isFlat: true },
                 'ocean-deep': { bgLight: '#0d3d6b', bgDark: '#051220', isFlat: true },
                 'vibrant-orange': { bgLight: '#e65100', bgDark: '#bf360c', isFlat: true },
-                'warm-earth': { bgLight: '#4e342e', bgDark: '#1a1410', isFlat: true },
-                'liquid-glass': { bgLight: '#1a2744', bgDark: '#0d1b35', isFlat: true }
+                'warm-earth': { bgLight: '#4e342e', bgDark: '#1a1410', isFlat: true }
             };
             var themeBg = accentThemes[accentTheme] || accentThemes['sky-blue'];
             if (themeBg && themeBg.isFlat) {
@@ -256,7 +255,7 @@
         if(pref==='dark')dark=true;
         else if(pref==='system'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches)dark=true;
         if(dark)document.documentElement.setAttribute('data-theme','dark');
-        var flat={'sky-blue':['#4fc3f7','#0277bd'],'ocean-deep':['#0d3d6b','#051220'],'warm-earth':['#4e342e','#1a1410'],'liquid-glass':['#1a2744','#0d1b35']};
+        var flat={'sky-blue':['#4fc3f7','#0277bd'],'ocean-deep':['#0d3d6b','#051220'],'warm-earth':['#4e342e','#1a1410']};
         var img={'the-starry-night':'../themes/the-starry-night.png','woman-with-a-parasol':'../themes/woman-with-a-parasol.png','almond-blossoms':'../themes/almond-blossoms.png'};
         var custom=localStorage.getItem('customBackground');
         if(localStorage.getItem('bgStyle')==='custom'&&custom){
@@ -277,7 +276,7 @@
         <div class="header">
             <h1>时间银行</h1>
         </div>
-        <div class="version-subtitle">TimeBank v9.42.1 · Time Bot 伙伴 · 气泡对话 · 背景图生图</div>
+        <div class="version-subtitle">TimeBank v9.43.0 · Time Bot 伙伴 · 气泡对话 · 背景图生图</div>
 
         <div class="main-container">
 
@@ -457,7 +456,7 @@
                 <div class="balance-card-finance-header" id="balanceFinanceHeader">
                     <span class="bc-icon">💰</span>
                     <span class="bc-title">时间余额</span>
-                    <span class="bc-amount" id="balanceFinanceAmount">0秒</span>
+                    <span class="bc-amount" id="balanceFinanceAmount">0分钟</span>
                     <span class="bc-arrow">▼</span>
                 </div>
                 
@@ -467,18 +466,18 @@
                     <div class="bc-finance-stats" onclick="event.stopPropagation();showTodayDetails()" style="cursor:pointer;">
                         <div class="bc-finance-stat">
                             <div class="stat-label">今日获得</div>
-                            <div class="stat-value positive" id="financeDailyEarned">0秒</div>
+                            <div class="stat-value positive" id="financeDailyEarned">0分钟</div>
                         </div>
                         <div class="bc-finance-stat">
                             <div class="stat-label">今日消费</div>
-                            <div class="stat-value negative" id="financeDailySpent">0秒</div>
+                            <div class="stat-value negative" id="financeDailySpent">0分钟</div>
                         </div>
                     </div>
                     
                     <!-- [v7.16.2] 利息信息 - 点击跳转余额和利息详情 -->
                     <div class="bc-finance-interest" style="border-bottom: none; cursor:pointer;" onclick="event.stopPropagation();showFinanceDetailCombinedModal()">
                         <span class="interest-label">预计今日利息:</span>
-                        <span class="interest-value" id="financeExpectedInterest">+0秒</span>
+                        <span class="interest-value" id="financeExpectedInterest">+0分钟</span>
                     </div>
                 </div>
             </div>
@@ -521,7 +520,7 @@
                         <!-- [v7.16.0] 睡眠中显示已睡时长 -->
                         <div class="sleep-duration-row" id="sleepDurationRow" style="display: none;">
                             <span class="sleep-duration-label">已睡</span>
-                            <span class="sleep-duration-value" id="sleepDurationValue">0小时0分</span>
+                            <span class="sleep-duration-value" id="sleepDurationValue">0小时0分钟</span>
                         </div>
                         <!-- [v7.16.0] 昨日睡眠条形图（替代文字计划时间和简报） -->
                         <div class="sleep-card-chart" id="sleepCardChart"></div>
@@ -1065,7 +1064,7 @@
         <div class="sleep-settings-modal hidden" id="napSettingsModal" onclick="if(event.target===this)closeNapSettingsModal()">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h3 class="modal-title">💤 小睡参数设置</h3>
+                    <h3 class="modal-title">日间小睡计划</h3>
                     <button class="close-btn" onclick="closeNapSettingsModal()">×</button>
                 </div>
                 <div class="modal-body">
@@ -1078,7 +1077,7 @@
                         </div>
                         <div class="controls">
                             <input type="number" id="napDurationInput" class="threshold-input" value="30" min="10" max="120" style="width: 50px;">
-                            <span style="color: var(--text-color-light);">分</span>
+                            <span style="color: var(--text-color-light);">分钟</span>
                         </div>
                     </div>
                     <!-- [v7.16.0] 删除“最大时长”设置，不再需要，用户手动结束睡眠 -->
@@ -1089,7 +1088,7 @@
                         </div>
                         <div class="controls">
                             <input type="number" id="napRewardInput" class="threshold-input" value="15" min="0" max="60" style="width: 50px;">
-                            <span style="color: var(--text-color-light);">分</span>
+                            <span style="color: var(--text-color-light);">分钟</span>
                         </div>
                     </div>
                     
@@ -1361,14 +1360,40 @@
 
             <div class="settings-section">
                 <div class="settings-title">外观设置</div>
-                <!-- [v9.36.x] Time Bot 外观定制入口（弹窗式，参考桌面小组件/推荐任务权重） -->
-                <div class="setting-item" onclick="openTimeBotConfig()" style="cursor: pointer;">
+                <!-- [v9.42.1] 分组内顺序：高频（任务显示密度）→ 视觉基础（主题/卡片/强度/夜间）→ 装饰与低频 -->
+                <!-- [v7.16.2] 任务显示数量设置 → [v9.18.0] 改为"最近任务行数"，只控制最近/推荐任务，按行数控制 -->
+                <!-- [v9.18.1] 扩展：同时控制「全部任务」分类列表的默认上限；分类独立覆盖仍优先 -->
+                <!-- [v9.19.2] 删除下方描述性文字 -->
+                <div class="setting-item" style="flex-direction: column; align-items: stretch; gap: 8px;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
+                        <div class="setting-info">
+                            <div class="setting-name">最近任务行数</div>
+                        </div>
+                        <div class="setting-controls">
+                            <div class="style-switcher" id="recentRowsSwitcher">
+                                <button class="style-btn" data-rows="1" onclick="setRecentTaskRows(1)">1</button>
+                                <button class="style-btn active" data-rows="2" onclick="setRecentTaskRows(2)">2</button>
+                                <button class="style-btn" data-rows="3" onclick="setRecentTaskRows(3)">3</button>
+                                <button class="style-btn" data-rows="4" onclick="setRecentTaskRows(4)">4</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <!-- [v9.18.0] 迷你卡片开关 -->
+                <!-- [v9.19.2] 改名为"最近任务迷你卡片"，删除下方描述性文字 -->
+                <!-- [v9.31.0] 重构为 4 档分段滑块：关闭/最近/分类/全部 -->
+                <!-- [v9.31.0] 改用与卡片风格一致的风格（.style-switcher + .style-btn） -->
+                <div class="setting-item">
                     <div class="setting-info">
-                        <div class="setting-name">Time Bot 外观</div>
-                        <div class="setting-desc">定制悬浮 Bot 的外形、颜色与待机表现</div>
+                        <div class="setting-name">迷你卡片范围</div>
                     </div>
                     <div class="setting-controls">
-                        <span style="color: var(--text-color-light); font-size: 1.2rem;">›</span>
+                        <div class="style-switcher" id="miniCardModeSwitcher">
+                            <button class="style-btn" data-mode="off" onclick="setMiniCardMode('off')">关闭</button>
+                            <button class="style-btn" data-mode="recent" onclick="setMiniCardMode('recent')">最近</button>
+                            <button class="style-btn" data-mode="category" onclick="setMiniCardMode('category')">分类</button>
+                            <button class="style-btn" data-mode="all" onclick="setMiniCardMode('all')">全部</button>
+                        </div>
                     </div>
                 </div>
                 <!-- [v6.2.0] 主题色设置 - 含画作主题 -->
@@ -1384,24 +1409,7 @@
                             <button class="accent-option" data-accent="the-starry-night" onclick="setAccentTheme('the-starry-night')" title="星月夜"></button>
                             <button class="accent-option" data-accent="woman-with-a-parasol" onclick="setAccentTheme('woman-with-a-parasol')" title="撑阳伞的女人"></button>
                             <button class="accent-option" data-accent="almond-blossoms" onclick="setAccentTheme('almond-blossoms')" title="杏花盛开"></button>
-                            <button class="accent-option" data-accent="liquid-glass" onclick="setAccentTheme('liquid-glass')" title="液态玻璃"></button>
                         </div>
-                    </div>
-                </div>
-                <!-- [v6.2.0] 自定义背景设置 -->
-                <div class="setting-item">
-                    <div class="setting-info">
-                        <div class="setting-name">自定义背景</div>
-                        <div class="setting-desc">上传图片作为应用背景</div>
-                    </div>
-                    <div class="setting-controls">
-                        <div class="bg-selector" id="bgSelector">
-                            <label class="bg-option bg-upload" data-bg="custom" title="上传图片" onclick="document.getElementById('customBgInput').click();">
-                                <span class="bg-label">上传图片</span>
-                            </label>
-                            <input id="customBgInput" type="file" accept="image/*" onchange="handleCustomBgUpload(event)" style="position:absolute; left:-9999px; width:1px; height:1px; opacity:0;">
-                        </div>
-                        <button class="bg-clear-btn hidden" id="bgClearBtn" onclick="clearCustomBackground()" title="清除自定义背景">✕</button>
                     </div>
                 </div>
                 <!-- [v7.20.2] 卡片视觉模式（三态：纯色/渐变/通透） -->
@@ -1414,20 +1422,6 @@
                             <button class="style-btn" data-style="flat" onclick="setCardVisualMode('flat')">纯色</button>
                             <button class="style-btn active" data-style="gradient" onclick="setCardVisualMode('gradient')">渐变</button>
                             <button class="style-btn" data-style="glass" onclick="setCardVisualMode('glass')">通透</button>
-                            <button class="style-btn" data-style="liquid" onclick="setCardVisualMode('liquid')">液态玻璃</button>
-                        </div>
-                    </div>
-                </div>
-                <!-- [页面切换动效] 底部导航切换时卡片移动方向：对角（默认）或水平 -->
-                <div class="setting-item">
-                    <div class="setting-info">
-                        <div class="setting-name">页面切换动效</div>
-                        <div class="setting-desc">底部导航切换时的卡片移动方向</div>
-                    </div>
-                    <div class="setting-controls">
-                        <div class="style-switcher" id="pageAnimSwitcher">
-                            <button class="style-btn active" data-style="diagonal" onclick="setPageAnimMode('diagonal')">对角</button>
-                            <button class="style-btn" data-style="horizontal" onclick="setPageAnimMode('horizontal')">水平</button>
                         </div>
                     </div>
                 </div>
@@ -1467,6 +1461,45 @@
                         </label>
                     </div>
                 </div>
+                <!-- [v6.2.0] 自定义背景设置 -->
+                <div class="setting-item">
+                    <div class="setting-info">
+                        <div class="setting-name">自定义背景</div>
+                        <div class="setting-desc">上传图片作为应用背景</div>
+                    </div>
+                    <div class="setting-controls">
+                        <div class="bg-selector" id="bgSelector">
+                            <label class="bg-option bg-upload" data-bg="custom" title="上传图片" onclick="document.getElementById('customBgInput').click();">
+                                <span class="bg-label">上传图片</span>
+                            </label>
+                            <input id="customBgInput" type="file" accept="image/*" onchange="handleCustomBgUpload(event)" style="position:absolute; left:-9999px; width:1px; height:1px; opacity:0;">
+                        </div>
+                        <button class="bg-clear-btn hidden" id="bgClearBtn" onclick="clearCustomBackground()" title="清除自定义背景">✕</button>
+                    </div>
+                </div>
+                <!-- [v9.36.x] Time Bot 外观定制入口（弹窗式，参考桌面小组件/推荐任务权重） -->
+                <div class="setting-item" onclick="openTimeBotConfig()" style="cursor: pointer;">
+                    <div class="setting-info">
+                        <div class="setting-name">Time Bot 外观</div>
+                        <div class="setting-desc">定制悬浮 Bot 的外形、颜色与待机表现</div>
+                    </div>
+                    <div class="setting-controls">
+                        <span style="color: var(--text-color-light); font-size: 1.2rem;">›</span>
+                    </div>
+                </div>
+                <!-- [页面切换动效] 底部导航切换时卡片移动方向：对角（默认）或水平 -->
+                <div class="setting-item">
+                    <div class="setting-info">
+                        <div class="setting-name">页面切换动效</div>
+                        <div class="setting-desc">导航切换时卡片方向</div>
+                    </div>
+                    <div class="setting-controls">
+                        <div class="style-switcher" id="pageAnimSwitcher">
+                            <button class="style-btn active" data-style="diagonal" onclick="setPageAnimMode('diagonal')">对角</button>
+                            <button class="style-btn" data-style="horizontal" onclick="setPageAnimMode('horizontal')">水平</button>
+                        </div>
+                    </div>
+                </div>
                 <div class="setting-item" onclick="openCardManager()" style="cursor: pointer;">
                     <div class="setting-info">
                         <div class="setting-name">自定义报告卡片</div>
@@ -1486,58 +1519,13 @@
                         <span style="color: var(--text-color-light); font-size: 1.2rem;">›</span>
                     </div>
                 </div>
-                <!-- [v9.20.2] 推荐任务权重入口（点击弹窗式，参考自定义报告卡片/桌面小组件） -->
-                <div class="setting-item" onclick="openRecommendWeightModal()" style="cursor: pointer;">
-                    <div class="setting-info">
-                        <div class="setting-name">推荐任务权重</div>
-                        <div class="setting-desc">调整 W1～W4 四项的相对占比</div>
-                    </div>
-                    <div class="setting-controls">
-                        <span style="color: var(--text-color-light); font-size: 1.2rem;">›</span>
-                    </div>
-                </div>
-                <!-- [v7.16.2] 任务显示数量设置 → [v9.18.0] 改为"最近任务行数"，只控制最近/推荐任务，按行数控制 -->
-                <!-- [v9.18.1] 扩展：同时控制「全部任务」分类列表的默认上限；分类独立覆盖仍优先 -->
-                <!-- [v9.19.2] 删除下方描述性文字 -->
-                <div class="setting-item" style="flex-direction: column; align-items: stretch; gap: 8px;">
-                    <div style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
-                        <div class="setting-info">
-                            <div class="setting-name">最近任务行数</div>
-                        </div>
-                        <div class="setting-controls">
-                            <div class="style-switcher" id="recentRowsSwitcher">
-                                <button class="style-btn" data-rows="1" onclick="setRecentTaskRows(1)">1</button>
-                                <button class="style-btn active" data-rows="2" onclick="setRecentTaskRows(2)">2</button>
-                                <button class="style-btn" data-rows="3" onclick="setRecentTaskRows(3)">3</button>
-                                <button class="style-btn" data-rows="4" onclick="setRecentTaskRows(4)">4</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                <!-- [v9.18.0] 迷你卡片开关 -->
-                <!-- [v9.19.2] 改名为"最近任务迷你卡片"，删除下方描述性文字 -->
-                <!-- [v9.31.0] 重构为 4 档分段滑块：关闭/最近/分类/全部 -->
-                <!-- [v9.31.0] 改用与卡片风格一致的风格（.style-switcher + .style-btn） -->
-                <div class="setting-item">
-                    <div class="setting-info">
-                        <div class="setting-name">迷你卡片范围</div>
-                    </div>
-                    <div class="setting-controls">
-                        <div class="style-switcher" id="miniCardModeSwitcher">
-                            <button class="style-btn" data-mode="off" onclick="setMiniCardMode('off')">关闭</button>
-                            <button class="style-btn" data-mode="recent" onclick="setMiniCardMode('recent')">最近</button>
-                            <button class="style-btn" data-mode="category" onclick="setMiniCardMode('category')">分类</button>
-                            <button class="style-btn" data-mode="all" onclick="setMiniCardMode('all')">全部</button>
-                        </div>
-                    </div>
-                </div>
             </div>
             <div class="settings-section">
                 <div class="settings-title">通知设置</div>
                 <div class="setting-item">
                     <div class="setting-info">
                         <div class="setting-name">任务通知</div>
-                        <div class="setting-desc">开始、结束、达标、习惯连胜、睡眠记录产生时通知（仅本机生效）</div>
+                        <div class="setting-desc">任务状态变化时通知（仅本机）</div>
                     </div>
                     <div class="setting-controls">
                         <label class="switch">
@@ -1549,7 +1537,7 @@
                 <div class="setting-item">
                     <div class="setting-info">
                         <div class="setting-name">系统通知</div>
-                        <div class="setting-desc">登录、数据导出、利息结算、模式开关等账号与数据操作时通知（仅本机生效）</div>
+                        <div class="setting-desc">数据操作时通知（仅本机）</div>
                     </div>
                     <div class="setting-controls">
                         <label class="switch">
@@ -1577,6 +1565,32 @@
 
 
 
+            </div>
+
+            <!-- [v9.42.1] 功能设置：TimeBot 总开关 + 推荐任务权重（权重配置逻辑不变，仅调整入口位置） -->
+            <div class="settings-section" id="featureSettingsSection">
+                <div class="settings-title">功能设置</div>
+                <div class="setting-item">
+                    <div class="setting-info">
+                        <div class="setting-name">TimeBot</div>
+                        <div class="setting-desc">显示悬浮 Bot 与气泡</div>
+                    </div>
+                    <div class="setting-controls">
+                        <label class="switch">
+                            <input type="checkbox" id="timeBotEnabledToggle" onchange="toggleTimeBotEnabled()">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+                <div class="setting-item" onclick="openRecommendWeightModal()" style="cursor: pointer;">
+                    <div class="setting-info">
+                        <div class="setting-name">推荐任务权重</div>
+                        <div class="setting-desc">调整 W1～W4 四项的相对占比</div>
+                    </div>
+                    <div class="setting-controls">
+                        <span style="color: var(--text-color-light); font-size: 1.2rem;">›</span>
+                    </div>
+                </div>
             </div>
 
             <div class="settings-section" id="permissionSection">
@@ -1615,7 +1629,7 @@
                         <div class="setting-desc">任务/睡眠提醒 <span id="exactAlarmStatus">(未知)</span></div>
                     </div>
                     <div class="setting-controls">
-                        <button class="btn btn-secondary" style="padding: 8px 12px; font-size: 0.9rem;" onclick="requestExactAlarmPermission()">去授权</button>
+                        <button class="btn btn-secondary" id="exactAlarmAuthBtn" style="padding: 8px 12px; font-size: 0.9rem;" onclick="requestExactAlarmPermission()">去授权</button>
                     </div>
                 </div>
                 <!-- [批次5] 勿扰访问权限：闹钟穿透勿扰依赖 -->
@@ -1637,34 +1651,42 @@
                         <button class="btn btn-secondary" style="padding: 8px 12px; font-size: 0.9rem;" onclick="requestBatteryOptimizationPermission()">去授权</button>
                     </div>
                 </div>
-                <!-- [v7.14.1] 桌面小组件权限 -->
-                <div class="setting-item" data-permission-item data-permission-key="widget">
+                <!-- [v7.14.1] 桌面小组件：本质是"能力检测"（桌面是否支持一键添加），不是权限，
+                     因此不进「已授予权限」折叠区，作为固定行放在权限列表之后。 -->
+                <div class="setting-item" data-permission-key="widget">
                     <div class="setting-info">
                         <div class="setting-name">桌面小组件</div>
-                        <div class="setting-desc">一键添加小组件到桌面 <span id="widgetPermissionStatus">(未知)</span></div>
+                        <div class="setting-desc">添加小组件（非权限） <span id="widgetPermissionStatus">(未知)</span></div>
                     </div>
                     <div class="setting-controls">
-                        <button class="btn btn-secondary" style="padding: 8px 12px; font-size: 0.9rem;" onclick="requestWidgetPermission()">去授权</button>
+                        <button class="btn btn-secondary" style="padding: 8px 12px; font-size: 0.9rem;" onclick="requestWidgetPermission()">去添加</button>
                     </div>
                 </div>
-                <div class="setting-item" data-permission-item data-permission-key="startup-background">
+                <!-- [权限管理调查] 开机自启动是本 App 自己的开关，不是系统权限；
+                     不进折叠区，避免被读成"系统已授权自启"。 -->
+                <div class="setting-item" data-permission-key="startup-background">
                     <div class="setting-info">
-                        <div class="setting-name">启动与后台</div>
-                        <div class="setting-desc">开机自启和后台活动 <span id="bootAutoStartStatus">(未知)</span></div>
+                        <div class="setting-name">开机自启动</div>
+                        <!-- [文案瘦身] 该行有「去设置 + 开关」两个控件，单行可用宽度不足，允许换行 -->
+                        <div class="setting-desc setting-desc--wrap">重启后自动启动 <span id="bootAutoStartStatus">(未知)</span></div>
                     </div>
                     <div class="setting-controls">
-                        <button class="btn btn-secondary" style="padding: 8px 12px; font-size: 0.9rem;" onclick="requestBootAutoStartAccess()">去设置</button>
+                        <button id="bootAutoStartBtn" class="btn btn-secondary" style="padding: 8px 12px; font-size: 0.9rem;" onclick="requestBootAutoStartAccess()">去设置</button>
                         <label class="switch">
                             <input type="checkbox" id="bootAutoStartToggle" onchange="toggleBootAutoStart()">
                             <span class="slider"></span>
                         </label>
                     </div>
                 </div>
-                <!-- [v9.17.6] 应用保活服务从设置页迁移到权限管理；[批次5] 常驻通知默认关：归入「启动与后台」组内固定行（去掉 data-permission 属性，不再被移入已授予折叠区），控件 id 保持不变 -->
+                </div>
+                <!-- [权限管理调查] 应用保活行从 `#permissionPendingList` 内移出：
+                     它在容器内会让 areAllPermissionsGranted() 恒为 false（容器永远剩一个子节点），
+                     "全授权后权限板块下移"因此永久失效。本行是开关而非权限，放容器外更合理。 -->
                 <div class="setting-item">
                     <div class="setting-info">
-                        <div class="setting-name">应用保活</div>
-                        <div class="setting-desc">关闭后后台存活率下降，同步依赖 WorkManager 兜底（默认关闭） <span id="keepAliveStatus">(未知)</span></div>
+                        <div class="setting-name">前台通知保活</div>
+                        <!-- [前台通知保活] 描述 + 状态需在单行宽度内（仅开关行约 15 字），状态含「通知关·不生效」时合计 13 字 -->
+                        <div class="setting-desc">随通知常驻 <span id="keepAliveStatus">(未知)</span></div>
                     </div>
                     <div class="setting-controls">
                         <label class="switch">
@@ -1672,7 +1694,6 @@
                             <span class="slider"></span>
                         </label>
                     </div>
-                </div>
                 </div>
                 <details id="permissionGrantedSection" style="margin-top: 8px;">
                     <summary style="cursor: pointer; color: var(--text-color-light);">已授予权限</summary>
@@ -1793,7 +1814,7 @@
                             <input type="number" id="screenTimeLimitMinutes" class="threshold-input" 
                                    value="0" min="0" max="59" style="width: 40px; text-align: center;" 
                                    onchange="updateScreenTimeLimit()">
-                            <span style="margin-left: 4px; color: var(--text-color-light);">分</span>
+                            <span style="margin-left: 4px; color: var(--text-color-light);">分钟</span>
                         </div>
                     </div>
                     
@@ -1812,7 +1833,7 @@
                     <div class="setting-item" style="flex-direction: column; align-items: flex-start; gap: 12px;">
                         <div class="setting-info" style="width: 100%;">
                             <div class="setting-name">手动记录</div>
-                            <div class="setting-desc">手动补录指定日期的屏幕使用时间（覆盖自动记录）</div>
+                            <div class="setting-desc">补录指定日期的屏幕时间（覆盖自动）</div>
                         </div>
                         <div style="display: flex; gap: 8px; width: 100%; align-items: center;">
                             <input type="date" id="manualScreenTimeDate" style="flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-color); color: var(--text-color); font-size: 0.85rem;">
@@ -1866,8 +1887,8 @@
                     <!-- [v7.16.0] 统一睡眠设置入口 -->
                     <div class="setting-item" onclick="showSleepSettingsModal()" style="cursor: pointer;">
                         <div class="setting-info">
-                            <div class="setting-name">🌙 夜间睡眠计划</div>
-                            <div class="setting-desc" id="nightSleepSettingsSummary">22:30入睡 · 8时15分 · 奖励60分</div>
+                            <div class="setting-name">夜间睡眠计划</div>
+                            <div class="setting-desc" id="nightSleepSettingsSummary">22点30分入睡 · 8小时15分钟 · 奖励60分钟</div>
                         </div>
                         <div class="setting-controls">
                             <span style="color: var(--text-color-light); font-size: 1.2rem;">›</span>
@@ -1877,7 +1898,7 @@
                     <!-- [v7.16.0] 小睡参数设置 -->
                     <div class="setting-item" onclick="showNapSettingsModal()" style="cursor: pointer;">
                         <div class="setting-info">
-                            <div class="setting-name">💤 小睡参数</div>
+                            <div class="setting-name">日间小睡计划</div>
                             <div class="setting-desc" id="napSettingsSummary">30分钟达标 · 奖励15分钟</div>
                         </div>
                         <div class="setting-controls">
@@ -1931,7 +1952,7 @@
                     <div class="setting-item hidden" id="sleepRewardBasisItem" style="flex-direction: column; align-items: flex-start; gap: 12px;">
                         <div class="setting-info" style="width: 100%;">
                             <div class="setting-name">奖励依据</div>
-                            <div class="setting-desc">同一夜同时有记录睡眠与实际睡眠时，按哪一条结算奖惩与统计（只影响之后的结算）</div>
+                            <div class="setting-desc">两条睡眠记录并存时按哪条结算</div>
                         </div>
                         <div class="style-switcher" id="sleepRewardBasisSwitcher">
                             <button class="style-btn active" data-basis="record" onclick="setSleepRewardBasis('record')">记录睡眠</button>
@@ -1968,7 +1989,7 @@
                     <div class="about-container" style="padding: 16px 0 8px; line-height: 1.5;">
                         <div class="about-header" style="text-align: center; margin-bottom: 20px; padding-top: 12px;">
                             <div style="font-size: 1.25rem; font-weight: 600; margin-bottom: 4px;">时间银行</div>
-                            <div style="font-size: 0.85rem; color: var(--text-color-light);">版本 v9.42.1</div>
+                            <div style="font-size: 0.85rem; color: var(--text-color-light);">版本 v9.43.0</div>
                         </div>
 
                         <div class="about-meta" style="font-size: 0.9rem; color: var(--text-color);">
@@ -2027,6 +2048,19 @@
                 <!-- 版本更新日志 -->
                 <details>
 <summary>版本更新日志</summary>
+                    <div class="version-history-item">
+                        <p><strong>版本 v9.43.0 (2026-11-22)</strong> ⏰ <b>入睡闹钟更好用：长按数字选时长/时间</b></p>
+                        <ul>
+                            <li><strong>[UX]</strong> 🛏️ <b>「准备入睡」卡片重新排版</b>：睡眠模式与闹钟合成一块，配置区改成「列名在上、数字在下」的两行两列；「启用闹钟」「设置系统闹钟」两个开关同一排、靠右对齐，关闭后整块平滑收起并记住上次选择。</li>
+                            <li><strong>[UX]</strong> 👆 <b>长按数字就地展开滚轮</b>：「按时长」和「按时间」共用同一套手感——长按数字就地展开一列数字，手指不抬起直接上下滑，松手即确定；逐格咔哒音与轻微振动、分钟循环、点外部取消，两种模式数字位置完全对齐。</li>
+                            <li><strong>[UX]</strong> ⏱️ <b>分钟统一 5 分钟一档</b>：小睡与夜间的分钟都按 5、10、15……选择，5 分钟档可直接表达，不用为凑整多睡。</li>
+                            <li><strong>[UX]</strong> 📊 <b>睡眠报告更好读</b>：计划列与记录列结构一致；表格、卡片条形、图表刻度、报告抬头、近 7 日与总分统一写成 22:30 / 8h15m / ±35m；来源列按实际显示「记录」或「实际」，末列改为「差值」。</li>
+                            <li><strong>[Fix]</strong> 📥 <b>导入实际睡眠不再预填</b>：导入弹窗不再把记录睡眠的时刻预填成设备读数，避免把记录值误当实测值保存；说明弹窗里「彩色条」的描述也已纠正。</li>
+                            <li><strong>[UX]</strong> ⏱️ <b>时间说法统一</b>：所有代表时长的「分」都改成「分钟」，代表时刻的统一写成「21点35分」；小睡报告按钮改为「更改小睡计划」、设置页「小睡参数」改为「日间小睡计划」，并移除相关标题里的表情符号。</li>
+                            <li><strong>[UX]</strong> 🎛️ <b>滑动开关手感统一</b>：所有开关统一为 0.18 秒、42×24、18px 滑块，并补齐深色与通透模式的轨道颜色。</li>
+                            <li><strong>[Fix]</strong> 🪟 <b>修复「通透强度」失灵</b>：把滑块拖到较低档位后卡片模糊与透明度不再冻结，0% 档也不会再自己弹回 90%。</li>
+                        </ul>
+                    </div>
                     <div class="version-history-item">
                         <p><strong>版本 v9.42.1 (2026-11-03)</strong> 🔔 <b>通知全面整理：该响的更响，该静的更静</b></p>
                         <ul>
@@ -2734,15 +2768,9 @@
         </div><!-- 关闭 main-container -->
     </div><!-- 关闭 app-scroll-container -->
 
-    <!-- [v9.42.0] 液态玻璃 SVG 位移滤镜容器（defs 由 js/liquid-glass.js 填充） -->
-    <svg id="liquidGlassDefs" width="0" height="0" aria-hidden="true" style="position:fixed;left:-9999px;top:0;pointer-events:none"><defs></defs></svg>
+    <button class="fab" id="fabButton" title="语音指令"></button>
 
-    <!-- [v9.42.0] data-liquid-glass = 真折射挂载点。
-         只挂「固定不滚动」的悬浮元素：底栏胶囊与 FAB。
-         滚动中的卡片不挂（每帧重采样会掉到 15fps 以下，详见 js/liquid-glass.js 顶部） -->
-    <button class="fab" id="fabButton" data-liquid-glass title="语音指令"></button>
-
-    <div class="bottom-tabs" data-liquid-glass>
+    <div class="bottom-tabs">
         <div class="tab-indicator" id="tabIndicator"></div>
         <button class="tab-button active" data-tab="earn" onclick="switchTab('earn', event)"> <div class="tab-icon">⏰</div> <div>获得时间</div> </button>
         <button class="tab-button" data-tab="spend" onclick="switchTab('spend', event)"> <div class="tab-icon">🎯</div> <div>消费时间</div> </button>
@@ -3577,8 +3605,6 @@
 <script src="./js/ai-voice.js"></script>
 <script src="./js/app-1.js"></script>
 <script src="./js/app-2.js"></script>
-<!-- [v9.42.0] 液态玻璃（第四个卡片风格）真折射引擎：须在 app-reports.js 之前定义 -->
-<script src="./js/liquid-glass.js"></script>
 <script src="./js/app-reports.js"></script>
 <script src="./js/app-sleep.js"></script>
 <script src="./js/app-systems.js"></script>

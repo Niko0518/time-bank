@@ -73,10 +73,10 @@ public class KeepAliveService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
-                    "应用保活服务",
+                    "前台通知保活",
                     NotificationManager.IMPORTANCE_MIN // 最低优先级，减少打扰
             );
-            channel.setDescription("保持Time Bank应用在后台活跃，确保数据同步和功能正常运行");
+            channel.setDescription("保持 Time Bank 应用在后台活跃，确保计时与数据同步正常");
             channel.setShowBadge(false); // 不显示角标
             
             NotificationManager manager = getSystemService(NotificationManager.class);
@@ -100,7 +100,7 @@ public class KeepAliveService extends Service {
 
         return builder
                 .setContentTitle("Time Bank")
-                .setContentText("应用保活服务运行中")
+                .setContentText("前台通知保活运行中")
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setOngoing(true) // 设置为持续通知，不可滑动删除
                 .setPriority(Notification.PRIORITY_MIN) // 最低优先级

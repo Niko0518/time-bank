@@ -1163,7 +1163,8 @@ async function loadDataDictionary() {
 function tbParseQuantitySeconds(t) {
     if (typeof t.quantitySeconds === 'number') return t.quantitySeconds;
     if (typeof t.rawSeconds === 'number') return t.rawSeconds;
-    const m = (t.description || '').match(/\((\d+)\s*(小时|分)(?:\s*(\d+)\s*分)?\)/);
+    // [v9.43.1] 兼容旧「分」与新「分钟」两种写法
+    const m = (t.description || '').match(/\((\d+)\s*(小时|分(?:钟)?)(?:\s*(\d+)\s*分(?:钟)?)?\)/);
     if (!m) return null;
     if (m[2] === '小时') return parseInt(m[1], 10) * 3600 + (m[3] ? parseInt(m[3], 10) * 60 : 0);
     return parseInt(m[1], 10) * 60 + (m[3] ? parseInt(m[3], 10) * 60 : 0);
@@ -1955,7 +1956,7 @@ async function manualCorrectScreenTime() {
                     <div>
                         <strong>${origDate}</strong><br>
                         <span style="font-size: 0.85rem; color: var(--text-color-light);">
-                            使用: ${hours}时${mins}分 | ${typeStr} ${amountStr}
+                            使用: ${hours}小时${mins}分钟 | ${typeStr} ${amountStr}
                         </span>
                     </div>
                     <span style="font-size: 1.2rem;">→</span>
@@ -2003,7 +2004,7 @@ function showCorrectScreenTimeForm(txId, origDate, currentUsedMins) {
             修正 <strong>${origDate}</strong> 的屏幕时间：
         </p>
         <p style="font-size: 0.85rem; color: var(--text-color-light); margin-bottom: 12px;">
-            当前记录: ${hours}时${mins}分 (${currentUsedMins}分钟)
+            当前记录: ${hours}小时${mins}分钟 (${currentUsedMins}分钟)
         </p>
         <div style="display: flex; gap: 12px; margin-bottom: 16px;">
             <div style="flex: 1;">
@@ -2066,8 +2067,8 @@ async function applyScreenTimeCorrection(txId, origDate) {
     
     // 确认
     const confirmMsg = `确认修正 ${origDate} 的屏幕时间？\n\n` +
-        `使用时间: ${Math.floor(oldUsedMins/60)}时${oldUsedMins%60}分 → ${hours}时${mins}分\n` +
-        `每日限额: ${Math.floor(limitMins/60)}时${limitMins%60}分\n` +
+        `使用时间: ${Math.floor(oldUsedMins/60)}小时${oldUsedMins%60}分钟 → ${hours}小时${mins}分钟\n` +
+        `每日限额: ${Math.floor(limitMins/60)}小时${limitMins%60}分钟\n` +
         `交易类型: ${oldType === 'earn' ? '赚取' : '消费'} → ${newType === 'earn' ? '赚取' : '消费'}\n` +
         `时间金额: ${formatTime(oldAmount)} → ${formatTime(newAmount)}\n` +
         `余额变化: ${balanceChange >= 0 ? '+' : ''}${formatTime(balanceChange)}`;

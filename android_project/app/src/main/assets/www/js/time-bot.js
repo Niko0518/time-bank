@@ -66,7 +66,46 @@ const TimeBot = {
         if (this.fabEl) return;
         this.fabEl = fabEl;
         fabEl.classList.add('time-bot-fab');
+        // [v9.42.1] 功能设置里关闭 TimeBot 时不加载引擎、不显示任何入口/动画
+        if (!this.isEnabled()) {
+            document.body.classList.add('timebot-off');
+            return;
+        }
         this._waitReady(() => this._loadEngine());
+    },
+
+    // [v9.42.1] 「功能设置 → TimeBot」总开关状态（与外观配置同存 tb_bot_config.enabled，默认开）
+    isEnabled() {
+        const cfg = this._cfg || TimeBot._loadBotConfig();
+        return cfg.enabled !== false;
+    },
+
+    // [v9.42.1] 开关落地：关闭后隐藏悬浮球/气泡/对话窗并暂停动画；开启后恢复待机轮换
+    setEnabled(on, persist = true) {
+        const enabled = !!on;
+        if (persist) {
+            try {
+                const cfg = TimeBot._loadBotConfig();
+                cfg.enabled = enabled;
+                localStorage.setItem('tb_bot_config', JSON.stringify(cfg));
+            } catch (e) { /* 存储失败不阻断界面切换 */ }
+        }
+        this._cfg = Object.assign({}, this._cfg || TimeBot._loadBotConfig(), { enabled });
+        document.body.classList.toggle('timebot-off', !enabled);
+        if (!enabled) {
+            this.closeChat();
+            this.hideSay();
+            this._stopRotation();
+            if (this.bot) this.bot.setPaused(true);
+            return;
+        }
+        if (!this.engineLoaded && !this.engineLoading) {
+            this._waitReady(() => this._loadEngine());
+        }
+        if (this.bot) {
+            this.bot.setPaused(document.hidden);
+            this._startRotation();
+        }
     },
 
     // 等首页数据就绪（app-1.js 的 initApp 会加 data-ready）再拉引擎
@@ -161,6 +200,7 @@ const TimeBot = {
     // leaseId 可选：传入时仅当该 lease 仍活跃才生效（防旧异步回调污染新状态）
     // 不传 leaseId 的调用视为“所有者自身操作”（如 react/writeOnce 定时回 idle），始终生效
     setState(name, leaseId) {
+        if (!this.isEnabled()) return;   // [v9.42.1] 总开关关闭时不再改变状态/播放动画
         if (!this.bot) { this.pendingStage = name; return; }
         // lease 守卫：有活跃租约时，只有匹配的 leaseId 或无 leaseId（内部释放）才能改状态
         if (leaseId && leaseId !== this._activeLease) return;
@@ -186,6 +226,7 @@ const TimeBot = {
      *   stopHighlight（S级 圆满收工）= 兴奋+转圈+粒子；stop（A级）= 轻鸣
      */
     react(kind) {
+        if (!this.isEnabled()) return;   // [v9.42.1] 总开关关闭时不播反馈动作
         if (!this.bot) return;
         // [v9.36.5] 暂停/继续/撤回/删除不再对 Time Bot 反应（静默忽略）
         if (kind === 'pause' || kind === 'resume' || kind === 'undo' || kind === 'delete') {
@@ -490,7 +531,7 @@ const TimeBot = {
     // [v9.36.x] 从 localStorage 读取用户定制配置（与 app-1.js TIME_BOT_CFG 同源）
     _loadBotConfig() {
         // [v9.36.4] 默认改成灰色中心渐变：原 grok 项目默认黑，但黑在暗色主页几乎不可见，灰更清晰
-        const def = { shape: 'blob', color: 'gray', eye: 'cream', states: ['happy', 'curious', 'drowsy', 'playful'], tempo: 4, feedback: 'full', gradient: true };
+        const def = { shape: 'blob', color: 'gray', eye: 'cream', states: ['happy', 'curious', 'drowsy', 'playful'], tempo: 4, feedback: 'full', gradient: true, enabled: true };
         try {
             const raw = localStorage.getItem('tb_bot_config');
             if (raw) return Object.assign({}, def, JSON.parse(raw));
@@ -579,6 +620,7 @@ const TimeBot = {
 
     // 展示气泡；ms 省略 = 常驻直到下一次 say/hideSay
     say(text, ms) {
+        if (!this.isEnabled()) return;   // [v9.42.1] 总开关关闭时不弹气泡
         try {
             const b = this._ensureBubble();
             b.textContent = text;
@@ -717,6 +759,7 @@ const TimeBot = {
     // [v9.36.2] 每次打开都刷新云端历史：长按气泡对话的记录（AI_ASSISTANT_SERVICE.chat 已持久化到
     // tb_ai_messages）会在此时同步进窗，保证「同一对话、不同呈现」——气泡聊过的话打开弹窗都看得到
     async openChat(pendingText) {
+        if (!this.isEnabled()) return;   // [v9.42.1] 总开关关闭时不提供对话入口
         this._chatEnsure();
         if (pendingText) {
             await this._chatLoadHistory();   // 待发送时先等历史渲染完，避免 chatSend 追加被覆盖
@@ -742,6 +785,7 @@ const TimeBot = {
     // [v9.36.0] 长按 PTT 非指令时的气泡对话：复用 chatSend 的指令优先管线，
     // 但全程不打开弹窗——闲聊展示以主页气泡 say 呈现（区别于单击打开的窗内聊天）
     async bubbleChat(text) {
+        if (!this.isEnabled()) return;   // [v9.42.1] 总开关关闭时不响应长按气泡对话
         this._bubbleMode = true;
         try {
             await this.chatSend(text);

@@ -42,14 +42,6 @@
                它们不属于分层体系（经典模式下也要生效）。透明度变量 --glass-opacity-scale
                已 0 残留，死变量 --glass-strength 已删除。新代码一律使用下方分层 token。 */
             --glass-blur-scale: 1;
-            /* [v9.42.0] 已删除 --lg-fx / --g3-fx / --lg-sat 三个滤镜后缀变量。
-               它们原本用于给 backdrop-filter 追加 saturate() / brightness()，
-               也就是「提亮 / 增艳」这类【会改变颜色】的处理 —— 按需求已全部移除：
-               液态玻璃现在只做「折射 + 边缘环高光」，不碰任何颜色，
-               背景透出什么颜色就是什么颜色。
-               （历史教训：这类变量用 none 当默认值是危险的 ——
-                 none 只能作为 backdrop-filter 的整值，写成 blur(18px) none
-                 会让整条声明失效，曾导致三态玻璃集体失去模糊。） */
 
             /* ============================================================
                [v9.39.0] 通透强度分层体系 · 5 层 token（按「离用户的远近」分层）
@@ -2745,6 +2737,8 @@
         /* [v5.1.0] 分类标签使用渐变（左深右浅） */
         .task-category { color: white; padding: 2px 8px; border-radius: 10px; font-size: 0.7rem; font-weight: 500; background: var(--category-gradient, var(--color-primary)); }
         .task-completion-count { color: var(--color-neutral); font-weight: 500; font-size: 0.7rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 8em; display: inline-block; }
+        /* [v9.42.x] 额度角标单位由「分」改「分钟」后放宽可用宽度并微收字号，避免 4 位数额度被省略号截断 */
+        .task-completion-count--quota { max-width: 11em; font-size: 0.64rem; letter-spacing: -0.2px; }
         .task-completion-count.status-blue { color: var(--color-neutral); }
         .task-completion-count.status-orange { color: var(--color-warning); }
         .task-completion-count.status-green { color: var(--color-positive); }
@@ -2785,6 +2779,12 @@
         [data-theme="dark"] .task-timer-badge {
             background: var(--accent-gradient);
             color: #f8f8f8;
+        }
+        /* [v9.42.x] 迷你卡片窄位：计时单位改为「分钟」后收紧字号与内边距，避免省略号截断 */
+        .task-card-mini .task-timer-badge {
+            font-size: 0.7rem;
+            padding: 4px 6px;
+            gap: 4px;
         }
         /* [v9.39.1] 通透模式计时徽章：去掉渐变痕迹，改为「分类色半透明毛玻璃胶囊」
            —— 与同文件 .task-card.glass .task-category 同一套配色规范（保留分类色辨识度，
@@ -3253,6 +3253,10 @@
             backdrop-filter: none !important;
             -webkit-backdrop-filter: none !important;
         }
+        /* [v9.42.1] 功能设置「TimeBot」总开关关闭：悬浮球 / 气泡 / 对话窗全部不出现 */
+        body.timebot-off #fabButton,
+        body.timebot-off .time-bot-bubble,
+        body.timebot-off .time-bot-chat-card { display: none !important; }
         /* [v9.37.2] 删除油画主题（星月夜）的 FAB 底座：Time Bot 自 v9.36.0 起在所有主题下均无底座，
            此处清除残留的主题背景图与光晕（与其他主题保持一致） */
         /* [v5.4.0] 仅桌面端启用 hover，移动端用 active */
@@ -3315,10 +3319,11 @@
         }
         .tb-scene-main { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
         .tb-scene-toggle { display: inline-flex; align-items: center; cursor: pointer; flex: none; }
-        .tb-scene-toggle input[type="checkbox"] { appearance: none; -webkit-appearance: none; width: 36px; height: 20px; border-radius: 999px; background: var(--border-color, #bbb); position: relative; transition: background .18s ease; margin: 0; cursor: pointer; flex: none; }
-        .tb-scene-toggle input[type="checkbox"]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .18s ease; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+        /* [toggle-unify] 与「启用闹钟」基准一致：42×24 / 滑块 18px / 行程 18px / 0.18s ease */
+        .tb-scene-toggle input[type="checkbox"] { appearance: none; -webkit-appearance: none; width: 42px; height: 24px; border-radius: 12px; background: var(--border-color, #bbb); position: relative; transition: background-color .18s ease; margin: 0; cursor: pointer; flex: none; }
+        .tb-scene-toggle input[type="checkbox"]::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .18s ease; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
         .tb-scene-toggle input[type="checkbox"]:checked { background: var(--color-primary); }
-        .tb-scene-toggle input[type="checkbox"]:checked::after { transform: translateX(16px); }
+        .tb-scene-toggle input[type="checkbox"]:checked::after { transform: translateX(18px); }
         .tb-scene-label { flex: 1; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .tb-scene-badge { font-size: 0.72rem; padding: 2px 8px; border-radius: 10px; flex: none; }
         .tb-scene-badge.custom { color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 14%, transparent); }
@@ -3702,6 +3707,37 @@
         body.glass-mode #sleepReportModal tr:hover td {
             background: transparent !important;
         }
+        /* [v9.42.x-glass] 睡眠弹窗文字在通透模式下几乎看不清（缺陷修复）
+           根因：这些弹窗的正文/表头大量使用**内联** `color: var(--text-color-light)`（#666）或
+           `color: var(--text-color)`（#333）。这两个令牌只随「普通 / 暗色主题」切换，**通透模式不改它们**；
+           而通透模式只给「没有内联颜色」的元素加白字（`body.glass-mode .modal.show .modal-content span[style]`
+           那条兜底又只作用于 `.modal.show`，睡眠弹窗用的是 `.modal-overlay` 结构，覆盖不到）。
+           于是深色字落在深色毛玻璃上 → 几乎不可见。
+           修法：仅在这组睡眠弹窗内，把内联写死的「主题深色令牌」换成通透模式既有的白字层级
+           （0.95 主文字 / 0.72 次要文字）；语义色（#4CAF50 / #F44336 / #3498db）不动。
+           普通模式与暗色模式不匹配 `body.glass-mode`，完全不受影响。 */
+        body.glass-mode #sleepReportModal [style*="var(--text-color-light)"],
+        body.glass-mode #sleepDetailModal [style*="var(--text-color-light)"],
+        body.glass-mode #sleepResultModal [style*="var(--text-color-light)"],
+        body.glass-mode #sleepSettlementModal [style*="var(--text-color-light)"],
+        body.glass-mode #sleepSettingsModal [style*="var(--text-color-light)"],
+        body.glass-mode #sleepCountdownModal [style*="var(--text-color-light)"] {
+            color: rgba(255, 255, 255, 0.72) !important;
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+        }
+        body.glass-mode #sleepReportModal [style*="var(--text-color)"],
+        body.glass-mode #sleepDetailModal [style*="var(--text-color)"],
+        body.glass-mode #sleepResultModal [style*="var(--text-color)"],
+        body.glass-mode #sleepSettlementModal [style*="var(--text-color)"],
+        body.glass-mode #sleepSettingsModal [style*="var(--text-color)"],
+        body.glass-mode #sleepCountdownModal [style*="var(--text-color)"] {
+            color: rgba(255, 255, 255, 0.95) !important;
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+        }
+        /* 报告表格：表头下分隔线也是主题深色 → 换成半透明白，保住「纯文字 + 细线」的观感 */
+        body.glass-mode #sleepReportModal th {
+            border-color: rgba(255, 255, 255, 0.35) !important;
+        }
         /* [v7.9.8] 手动补录弹窗预览区域样式 */
         .manual-sleep-preview .preview-label {
             color: var(--text-color-light);
@@ -3788,14 +3824,14 @@
         body.glass-mode .settings-section label {
             color: rgba(255, 255, 255, 0.8) !important;
         }
-        /* [v7.14.1] 设置页面已授予权限通透模式 */
+        /* [v7.14.1] 设置页面已授予权限通透模式
+           [v9.42.1] 已授予行不再叠加行级背景（原先 L1.1 背景与设置卡背景叠加成
+           "背景套背景"）；卡片本体背景保持不变，行只保留分隔线。 */
         body.glass-mode #permissionGrantedSection summary {
             color: rgba(255, 255, 255, 0.9) !important;
             text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
         }
         body.glass-mode #permissionGrantedList .setting-item {
-            /* [v9.39.0] 归 L1.1（设置卡内的列表项 = 内衬） */
-            background: rgba(255, 255, 255, calc(var(--g1b-bg-from) * 0.6)) !important;
             border-color: rgba(255, 255, 255, var(--g1b-border)) !important;
         }
         body.glass-mode #permissionGrantedList .setting-name {
@@ -4474,6 +4510,17 @@
             color: rgba(255, 255, 255, 0.9) !important;
             text-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
         }
+        /* [v9.42.x-alarm-ui] 方案 A 新增的闹钟开关：默认轨道色 #ddd 在深色毛玻璃上过亮，
+           关闭态改用半透明白；选中态仍由 .sleep-alarm-toggle input:checked 规则接管主色。 */
+        body.glass-mode .sleep-alarm-toggle-track {
+            background: rgba(255, 255, 255, 0.28);
+        }
+        body.glass-mode .sleep-alarm-group {
+            background: rgba(255, 255, 255, 0.08);
+        }
+        body.glass-mode .sleep-alarm-status {
+            border-color: rgba(255, 255, 255, 0.3);
+        }
         /* [v7.16.0] 利率设置通透模式 */
         body.glass-mode .finance-rate-box {
             background: rgba(255, 255, 255, 0.1) !important;
@@ -4821,14 +4868,6 @@
         body.glass-mode hr,
         body.glass-mode .divider {
             border-color: rgba(255, 255, 255, var(--g1b-border)) !important;
-        }
-        
-        /* 开关/Toggle通透模式 */
-        body.glass-mode .switch-track {
-            background: rgba(255, 255, 255, 0.2) !important;
-        }
-        body.glass-mode .switch-track.active {
-            background: rgba(var(--color-primary-rgb), 0.6) !important;
         }
         
         /* 徽章通透模式 */
@@ -5341,12 +5380,15 @@
         .card-manager-item.shift-up { transform: translateY(-54px); }
         .card-manager-drag-handle { color: var(--text-color-light); font-size: 1.1rem; cursor: grab; transition: color 0.2s ease; }
         .card-manager-name { flex: 1; font-size: 0.95rem; color: var(--text-color); }
-        .card-manager-toggle { position: relative; width: 44px; height: 24px; }
+        /* [toggle-unify] 与「启用闹钟」基准一致：42×24 / 滑块 18px / 行程 18px / 0.18s ease */
+        .card-manager-toggle { position: relative; width: 42px; height: 24px; cursor: pointer; }
         .card-manager-toggle input { opacity: 0; width: 0; height: 0; }
-        .card-manager-toggle .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: var(--border-color); border-radius: 24px; transition: 0.3s; }
-        .card-manager-toggle .slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; border-radius: 50%; transition: 0.3s; }
+        /* 点击热区扩到约 50×40，视觉保持 42×24 */
+        .card-manager-toggle::after { content: ""; position: absolute; top: -8px; bottom: -8px; left: -4px; right: -4px; }
+        .card-manager-toggle .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: var(--border-color); border-radius: 24px; transition: background-color 0.18s ease; }
+        .card-manager-toggle .slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; border-radius: 50%; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); transition: transform 0.18s ease; }
         .card-manager-toggle input:checked + .slider { background-color: var(--color-primary); }
-        .card-manager-toggle input:checked + .slider:before { transform: translateX(20px); }
+        .card-manager-toggle input:checked + .slider:before { transform: translateX(18px); }
         /* [v6.2.1] 通透模式卡片管理器 */
         body.glass-mode .card-manager-item {
             background: rgba(255, 255, 255, 0.12) !important;
@@ -5756,6 +5798,297 @@
             color: #ff9090 !important;
         }
         
+        /* ============================================================
+           [v9.42.x-alarm-ui] 入睡倒计时「闹钟」区（方案 A · 状态先行）
+           开关置顶 → 配置在下 → 关闭置灰禁用；「预计响起」右侧小 pill 贴输入框基线
+           （小睡 / 夜间共用同一套 class，改样式两支同时生效）
+           ============================================================ */
+        /* [sleep-alarm-group] 睡眠模式 + 闹钟合并为一个组合区块（单一底色/圆角） */
+        .sleep-alarm-group {
+            margin: 8px 0 10px;
+            padding: 10px;
+            border-radius: 8px;
+            background: rgba(var(--color-primary-rgb), 0.05);
+        }
+        .sleep-alarm-mode-label {
+            font-weight: 600;
+            margin-bottom: 8px;
+        }
+        .sleep-alarm-panel {
+            margin: 0;
+            padding: 0;
+            border-radius: 0;
+            background: none;
+        }
+        /* 「启用闹钟」+ 开关贴左；「设置系统闹钟」+ 开关同行右对齐；整行不换行 */
+        .sleep-alarm-head {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 10px;
+            flex-wrap: nowrap;
+        }
+        .sleep-alarm-head-group {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            flex: 0 0 auto;
+        }
+        .sleep-alarm-head-right {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            margin-left: auto;
+            flex: 0 0 auto;
+        }
+        .sleep-alarm-head .sleep-alarm-mode-label {
+            margin-bottom: 0;
+            white-space: nowrap;
+        }
+        .sleep-alarm-head .sleep-alarm-switch-text {
+            font-size: 0.78rem;
+        }
+        .sleep-alarm-head .sleep-alarm-switch {
+            gap: 6px;
+        }
+        /* 窄屏优先保证两个开关完整：只保留有意义的「已同步/失败」状态，并在极窄时让位 */
+        @media (max-width: 400px) {
+            .sleep-alarm-head .sleep-alarm-status { display: none; }
+        }
+        /* [v9.42.x-alarm-ui2] 开关行：文案 + 开关，整行可点；不可用时仅降透明度 */
+        .sleep-alarm-switch {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            flex: 0 0 auto;
+            cursor: pointer;
+        }
+        .sleep-alarm-switch.is-disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+        .sleep-alarm-switch-text {
+            font-size: 0.82rem;
+            color: var(--text-color);
+            white-space: nowrap;
+        }
+        /* 开关：纯 CSS 令牌配色，普通 / 深色 / 通透模式自动跟随 */
+        .sleep-alarm-toggle {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            width: 42px;
+            height: 24px;
+            flex: 0 0 auto;
+            cursor: pointer;
+        }
+        .sleep-alarm-toggle input {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            opacity: 0;
+            cursor: pointer;
+            z-index: 1;
+        }
+        .sleep-alarm-toggle-track {
+            position: absolute;
+            inset: 0;
+            border-radius: 12px;
+            background: var(--border-color);
+            transition: background-color 0.18s ease;
+        }
+        .sleep-alarm-toggle-track::after {
+            content: '';
+            position: absolute;
+            top: 3px;
+            left: 3px;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #fff;
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+            transition: transform 0.18s ease;
+        }
+        .sleep-alarm-toggle input:checked + .sleep-alarm-toggle-track {
+            background: var(--color-primary);
+        }
+        .sleep-alarm-toggle input:checked + .sleep-alarm-toggle-track::after {
+            transform: translateX(18px);
+        }
+        .sleep-alarm-toggle input:focus-visible + .sleep-alarm-toggle-track {
+            box-shadow: 0 0 0 2px rgba(var(--color-primary-rgb), 0.45);
+        }
+        /* [v9.42.x-alarm-ui4] 展开/收起：grid-template-rows 0fr↔1fr 过渡，内容只做
+           opacity/translateY（合成层）；区块用 contain 限制布局与绘制范围，
+           卡片高度不再逐帧参与重排。 */
+        .sleep-alarm-expand {
+            display: grid;
+            grid-template-rows: 0fr;
+            transition: grid-template-rows 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            contain: layout paint;
+        }
+        .sleep-alarm-expand.is-open {
+            grid-template-rows: 1fr;
+        }
+        .sleep-alarm-expand-inner {
+            overflow: hidden;
+            min-height: 0;
+            visibility: hidden;
+            transition: visibility 0s linear 0.2s;
+        }
+        .sleep-alarm-expand.is-open .sleep-alarm-expand-inner {
+            visibility: visible;
+            transition-delay: 0s;
+        }
+        .sleep-alarm-expand-inner > * {
+            opacity: 0;
+            transform: translateY(-4px);
+            transition: opacity 0.14s ease, transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .sleep-alarm-expand.is-open .sleep-alarm-expand-inner > * {
+            opacity: 1;
+            transform: translateY(0);
+        }
+        /* 过渡期间临时关掉当前弹窗的毛玻璃，避免每帧重新模糊整块背景（仅作用当前弹窗） */
+        body.glass-mode .modal-content.is-alarm-animating {
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+        }
+        /* [sleep-grid] 两行两列：第一行「时间 / 时长」列标题，第二行是对应两组的数字；
+           两行共用同一组 grid 列（1fr 1fr），列宽与左右边界严格一致。
+           数字列以 54px 为基准随列宽等比收缩（下限 30px），320/360dp 手机与平板都不换行、不截断。 */
+        .sleep-alarm-config {
+            margin-top: 8px;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            column-gap: 12px;
+            row-gap: 6px;
+            align-items: center;
+            min-width: 0;
+        }
+        .sleep-alarm-col-head {
+            min-width: 0;
+            font-size: 0.78rem;
+            line-height: 1.1;
+            color: var(--text-color-light);
+            white-space: nowrap;
+            text-align: center;   /* 列标题在本列内水平居中 */
+        }
+        .sleep-alarm-duration,
+        .sleep-alarm-time {
+            min-width: 0;
+        }
+        .sdp-field {
+            display: flex;
+            align-items: center;
+            justify-content: center;   /* 数字组与列标题同轴，居中在本列内 */
+            width: 100%;
+            min-width: 0;
+        }
+        /* [sdp-bracket] 方案 A · 同源竖线：无边框、无底色、无阴影；
+           54×42 的透明热区，左右各一条竖线（闭合 11px / .55 → 展开 26px / 1），
+           闭→开只变长度与浓度，位置/颜色/线宽不变。 */
+        .sdp-box {
+            --sdp-br: rgba(33, 150, 243, 0.62);
+            --sdp-br-w: 1.5px;
+            position: relative;
+            flex: 0 1 54px;
+            min-width: 30px;
+            height: 42px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 0;
+            background: transparent;
+            box-shadow: none;
+        }
+        body.dark-mode .sdp-box {
+            --sdp-br: rgba(100, 181, 246, 0.74);
+            --sdp-br-w: 2px;
+        }
+        body.glass-mode .sdp-box {
+            --sdp-br: rgba(255, 255, 255, 0.96);
+            --sdp-br-w: 2px;
+        }
+        .sdp-box::before,
+        .sdp-box::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            width: var(--sdp-br-w);
+            height: 26px;
+            margin-top: -13px;
+            border-radius: 1px;
+            background: linear-gradient(to bottom, transparent 0, var(--sdp-br) 18%, var(--sdp-br) 82%, transparent 100%);
+            transform: scaleY(0.42);   /* 26 × .42 ≈ 11px 可见长度 */
+            opacity: 0.55;
+            pointer-events: none;
+            transition: transform 0.24s cubic-bezier(.25,.8,.25,1), opacity 0.24s cubic-bezier(.25,.8,.25,1);
+        }
+        .sdp-box::before { left: clamp(4px, 13%, 7px); }
+        .sdp-box::after  { right: clamp(4px, 13%, 7px); }
+        /* 长按成立：同一对竖线拉长到 26px、浓度到 1（240ms） */
+        .sdp-box.open::before,
+        .sdp-box.open::after {
+            transform: scaleY(1);
+            opacity: 1;
+        }
+        /* 松手：160ms 缩回闭合尺寸，整列同时 220ms 收尽 */
+        .sdp-box.closing::before,
+        .sdp-box.closing::after {
+            transform: scaleY(0.42);
+            opacity: 0.55;
+            transition-duration: 0.16s;
+        }
+        .sdp-box .sdp-num {
+            flex: 1 1 auto;
+            width: 100%;
+            height: 100%;
+            min-width: 0;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: inherit;
+        }
+        .sleep-alarm-sep {
+            flex: 0 0 14px;
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--text-color-light);
+            text-align: center;
+        }
+        .sleep-alarm-unit {
+            flex: 0 0 auto;
+            padding: 0 1px;
+            font-size: 0.72rem;
+            color: var(--text-color-light);
+            text-align: center;
+            white-space: nowrap;
+        }
+        /* 同步状态小 pill：跟在「设置系统闹钟」右侧，不再单独占一行 */
+        .sleep-alarm-status {
+            padding: 2px 8px;
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            font-size: 0.72rem;
+            color: var(--text-color-light);
+            white-space: nowrap;
+        }
+        .sleep-alarm-status.ok {
+            color: var(--color-primary);
+            border-color: rgba(var(--color-primary-rgb), 0.4);
+            background: rgba(var(--color-primary-rgb), 0.1);
+        }
+        .sleep-alarm-status.fail {
+            color: #F44336;
+            border-color: rgba(244, 67, 54, 0.4);
+            background: rgba(244, 67, 54, 0.1);
+        }
+
         /* [v7.5.3] 睡眠详情弹窗样式 */
         .sleep-detail-modal {
             max-width: 380px;
@@ -5896,7 +6229,8 @@
             box-shadow: none;
         }
         .sleep-bar-time {
-            font-size: 0.55rem;
+            font-size: 0.5rem;
+            letter-spacing: -0.3px;
             color: rgba(255,255,255,0.9);
             font-weight: 500;
             white-space: nowrap;
@@ -5925,8 +6259,9 @@
         .sleep-bar-reward {
             font-size: 0.7rem;
             font-weight: 700;
-            min-width: 28px;
+            min-width: 40px;
             text-align: right;
+            white-space: nowrap;
         }
         /* [v7.20.3-fix] 近7日右侧数字改为复用条形图等级色 */
         .sleep-bar-reward.level-1 { color: #27ae60; }
@@ -5941,7 +6276,7 @@
             display: flex;
             justify-content: space-between;
             padding: 2px 36px 0 36px;
-            font-size: 0.6rem;
+            font-size: 0.55rem;
             color: var(--text-color-light);
             margin-top: 2px;
             height: 20px;       /* [v9.36.5] 固定高度，防止绝对定位的时间 span 溢出压到下方计划标题 */
@@ -6304,8 +6639,8 @@
         .task-block-name.allow-wrap { white-space: normal; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
         .task-block-duration { font-size: 0.6rem; color: var(--text-color-light); margin-top: 2px; }
         .task-block-time { font-size: 0.6rem; color: var(--text-color-light); }
-        .task-block-time-top { position: absolute; top: 1px; left: 6px; right: 2px; font-size: 0.6rem; color: var(--text-color-light); }
-        .task-block-time-bottom { position: absolute; bottom: 1px; left: 6px; right: 2px; font-size: 0.6rem; color: var(--text-color-light); }
+        .task-block-time-top { position: absolute; top: 1px; left: 6px; right: 2px; font-size: 0.52rem; letter-spacing: -0.2px; white-space: nowrap; color: var(--text-color-light); }
+        .task-block-time-bottom { position: absolute; bottom: 1px; left: 6px; right: 2px; font-size: 0.52rem; letter-spacing: -0.2px; white-space: nowrap; color: var(--text-color-light); }
         .task-block-content { display: flex; flex-direction: column; justify-content: center; flex: 1; overflow: hidden; }
         .task-block.segment-first .task-block-content, 
         .task-block.segment-last .task-block-content { justify-content: center; }
@@ -6807,6 +7142,8 @@
         .setting-info { flex: 1; min-width: 0; }
         .setting-name { font-weight: 500; margin-bottom: 2px; }
         .setting-desc { font-size: 0.85rem; color: var(--text-color-light); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        /* [文案瘦身] 双控件行（去设置 + 开关）单行宽度不足，仅该类行允许换行，其余行仍保持单行 */
+        .setting-desc.setting-desc--wrap { white-space: normal; line-height: 1.35; }
         .setting-controls { display: flex; align-items: center; gap: var(--space-md); }
 
         .theme-selector { display: flex; border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; }
@@ -6887,48 +7224,7 @@
         .accent-option[data-accent="the-starry-night"] { background: url('../themes/background_the-starry-night.png') center/cover no-repeat !important; }
         .accent-option[data-accent="woman-with-a-parasol"] { background: url('../themes/background_woman-with-a-parasol.png') center/cover no-repeat !important; }
         .accent-option[data-accent="almond-blossoms"] { background: url('../themes/background_almond-blossoms.png') center/cover no-repeat !important; }
-        /* ═══════════════════════════════════════════════════════════════════════
-   [v9.42.0 重做] 折射图层（.lg-refract）
-   ───────────────────────────────────────────────────────────────────────
-   js/liquid-glass.js 把真折射挂在这一层上，而不是写在元素本体的
-   backdrop-filter 里。原因是真机实测得到的两条硬结论：
 
-     ① `backdrop-filter: url(#disp)` 与 `blur()` 串联 → 位移被 blur 彻底抹平，
-        边缘完全看不出弯折，只剩一团「脏糊」。这是此前「效果极差」的根因。
-     ② `url()` 会整条替换 backdrop-filter，把元素原有的玻璃模糊一并清掉。
-
-   于是改为分层：**外层弯折、内层通透**，两者互不干扰。
-     · .lg-refract       → 只承载 url() 折射，贴在玻璃体之上
-     · .lg-refract-host  → 定位上下文 + 内容层级，保证折射层不遮挡卡片内容
-   ═══════════════════════════════════════════════════════════════════════ */
-.lg-refract-host {
-    position: relative;
-    isolation: isolate;
-}
-.lg-refract-host > .lg-refract {
-    position: absolute;
-    inset: 0;
-    z-index: 0;                    /* 与内容同层，靠 host 的 isolation 隔离 */
-    border-radius: inherit;
-    pointer-events: none;          /* 绝不拦截点击 */
-    /* 只写 backdrop-filter: url(#x)，**绝不**在此叠加 blur() —— 见上方实测 */
-}
-.lg-refract-host > *:not(.lg-refract) {
-    position: relative;
-    z-index: 1;                    /* 内容压在折射层之上 */
-}
-
-/* [v9.42.0] 液态玻璃主题缩略图：彩色光斑 + 线段（与预览稿同款背景） */
-        .accent-option[data-accent="liquid-glass"] {
-            background:
-                repeating-linear-gradient(62deg, rgba(255,255,255,.42) 0 1px, transparent 1px 5px),
-                radial-gradient(22px 16px at 24% 22%, rgba(88,140,255,.95), transparent 72%),
-                radial-gradient(20px 16px at 84% 48%, rgba(255,120,190,.85), transparent 72%),
-                radial-gradient(24px 18px at 45% 92%, rgba(60,220,196,.80), transparent 72%),
-                linear-gradient(160deg, #1a2744 0%, #0d1b35 100%) !important;
-        }
-        
-        /* [v7.20.0] 背景选择器 - 跟随主题/自定义 */
         .bg-selector { display: flex; gap: 8px; align-items: center; }
         .bg-option { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border-color); cursor: pointer; transition: all 0.2s; background: var(--card-bg); display: flex; align-items: center; justify-content: center; font-size: 0.85rem; color: var(--text-color); white-space: nowrap; }
         .bg-option:hover { transform: scale(1.05); background: var(--btn-secondary-bg); }
@@ -7120,12 +7416,18 @@
             margin-top: 4px;
         }
 
-        .switch { position: relative; display: inline-block; width: 50px; height: 24px; flex-shrink: 0; }
+        /* [toggle-unify] 开关统一到「启用闹钟」基准：42×24 / 滑块 18px / 行程 18px / 0.18s ease */
+        .switch { position: relative; display: inline-block; width: 42px; height: 24px; flex-shrink: 0; cursor: pointer; }
         .switch input { opacity: 0; width: 0; height: 0; }
-        .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #ccc; border-radius: 24px; }
-        .slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; border-radius: 50%; }
+        /* 视觉仍是 42×24，但点击热区扩到约 50×40（透明伪元素属于 label，点热区任意位置都能切换） */
+        .switch::after { content: ""; position: absolute; top: -8px; bottom: -8px; left: -4px; right: -4px; }
+        .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #ccc; border-radius: 24px; transition: background-color 0.18s ease; }
+        .slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; border-radius: 50%; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); transition: transform 0.18s ease; }
         input:checked + .slider { background-color: var(--color-primary); }
-        input:checked + .slider:before { transform: translateX(26px); }
+        input:checked + .slider:before { transform: translateX(18px); }
+        /* 深色 / 通透模式关闭态轨道：避免 #ccc 在暗底或玻璃上过亮（选中态仍走主色） */
+        [data-theme="dark"] input:not(:checked) + .slider { background-color: rgba(255, 255, 255, 0.22); }
+        body.glass-mode input:not(:checked) + .slider { background-color: rgba(255, 255, 255, 0.28); }
 
         .threshold-input { width: 80px; padding: 4px 8px; border: 1px solid var(--border-color); border-radius: 4px; font-size: 0.9rem; background-color: var(--input-bg); color: var(--text-color); }
         
@@ -8326,7 +8628,7 @@
     /* [v9.37.1] 中文标题不需要 uppercase / 字距（原样式使中文标题松散、观感杂乱） */
 }
 
-/* [v9.37.2] 旧「胶囊式」选择样式已删除：模型改用 .ai-model-row，主动建议改用 .ai-segmented 滑块 */
+/* [v9.37.2] 旧「胶囊式」选择样式已删除：模型改用 .ai-model-row */
 
 .ai-model-cards {
     display: flex;
@@ -8397,7 +8699,7 @@
 }
 
 /* ==================== [v9.37.1] AI 助手设置弹窗重新排版 ====================
-   分区标题（左竖条）→ 竖向模型列表 → 记忆状态胶囊 → 双按钮一行 → 主动建议胶囊 */
+   分区标题（左竖条）→ 竖向模型列表 → 记忆状态胶囊 → 双按钮一行 */
 
 /* 分区标题行：左标题 + 右侧说明/状态 */
 .ai-assistant-settings-modal .ai-settings-head {
@@ -8520,51 +8822,6 @@ body.glass-mode .ai-model-row.selected {
     white-space: nowrap;
 }
 
-/* 主动建议：四档滑块（关闭 / 低 / 中 / 高），一行完成
-   位置用 left 过渡而非 transform，避开「backdrop-filter 卡片做 transform」的性能坑 */
-.ai-segmented {
-    position: relative;
-    display: flex;
-    padding: 3px;
-    border-radius: 999px;
-    border: 1.5px solid var(--border-color, #e0e0e0);
-    background: var(--bg-secondary, #f7f8fa);
-}
-.ai-segmented-thumb {
-    position: absolute;
-    top: 3px;
-    bottom: 3px;
-    /* 绝对定位百分比按 padding box（不含 1.5px 边框）解析，故按 content box 反算，保证与档位文字严格对齐 */
-    width: calc(25% - 1.5px);
-    border-radius: 999px;
-    background: rgba(var(--color-primary-rgb), 0.15);
-    box-shadow: inset 0 0 0 1.5px var(--color-primary);
-    transition: left 0.24s cubic-bezier(0.4, 0, 0.2, 1);
-    pointer-events: none;
-}
-.ai-segmented[data-level="off"] .ai-segmented-thumb { left: 3px; }
-.ai-segmented[data-level="low"] .ai-segmented-thumb { left: calc(25% + 1.5px); }
-.ai-segmented[data-level="mid"] .ai-segmented-thumb { left: 50%; }
-.ai-segmented[data-level="high"] .ai-segmented-thumb { left: calc(75% - 1.5px); }
-.ai-segmented-item {
-    position: relative;
-    z-index: 1;
-    flex: 1 1 0;
-    min-width: 0;
-    padding: 7px 2px;
-    text-align: center;
-    font-size: 0.8rem;
-    color: var(--text-color-light);
-    cursor: pointer;
-    user-select: none;
-    -webkit-user-select: none;
-    transition: color 0.2s ease;
-}
-.ai-segmented-item.active {
-    color: var(--color-primary);
-    font-weight: 600;
-}
-
 /* ==================== [v9.36.0] AI 大脑画像结果弹窗 ==================== */
 .brain-summary {
     font-size: 0.9rem;
@@ -8651,7 +8908,6 @@ body.glass-mode .ai-model-row.selected {
 [data-theme="dark"] .ai-model-card,
 [data-theme="dark"] .ai-model-card.selected,
 [data-theme="dark"] .ai-model-row,
-[data-theme="dark"] .ai-segmented,
 [data-theme="dark"] .ai-memory-status {
     background: rgba(255, 255, 255, 0.06);
     border-color: rgba(255, 255, 255, 0.12);
@@ -8663,8 +8919,7 @@ body.glass-mode .ai-model-row.selected {
 
 @media (prefers-color-scheme: dark) {
     .ai-model-card,
-    .ai-model-row,
-    .ai-segmented {
+    .ai-model-row {
         background: rgba(255, 255, 255, 0.06);
         border-color: rgba(255, 255, 255, 0.12);
     }
@@ -8992,19 +9247,16 @@ body.glass-mode .time-bot-chat-input {
 body.glass-mode .time-bot-chat-input::placeholder { color: rgba(255, 255, 255, 0.5) !important; }
 body.glass-mode .time-bot-chat-mic { background: rgba(255, 255, 255, 0.14) !important; color: #fff !important; }
 
-/* AI 设置区块：模型卡 / 记忆状态 / 四档滑块 */
+/* AI 设置区块：模型卡 / 记忆状态 */
 body.glass-mode .ai-model-card,
 body.glass-mode .ai-model-row,
-body.glass-mode .ai-segmented,
 body.glass-mode .ai-memory-status {
     background: rgba(255, 255, 255, 0.10) !important;
     border-color: rgba(255, 255, 255, 0.22) !important;
 }
 body.glass-mode .ai-model-card-name,
 body.glass-mode .ai-model-row-name,
-body.glass-mode .ai-memory-status,
-body.glass-mode .ai-segmented button,
-body.glass-mode .ai-segmented-label { color: #fff !important; }
+body.glass-mode .ai-memory-status { color: #fff !important; }
 body.glass-mode .ai-model-card-desc,
 body.glass-mode .ai-memory-hint { color: rgba(255, 255, 255, 0.72) !important; }
 
@@ -9020,8 +9272,7 @@ body.glass-mode .brain-grid-label,
 body.glass-mode .brain-item-date,
 body.glass-mode .brain-item-ev,
 body.glass-mode .brain-empty,
-body.glass-mode .brain-item-del,
-body.glass-mode .tb-insight-close { color: rgba(255, 255, 255, 0.7) !important; }
+body.glass-mode .brain-item-del { color: rgba(255, 255, 255, 0.7) !important; }
 body.glass-mode .brain-grid-value,
 body.glass-mode .brain-item-text { color: #fff !important; }
 body.glass-mode .brain-tag-strong {
@@ -9059,50 +9310,7 @@ body:not(.data-ready) .voice-fab {
     display: none;
 }
 
-/* ==================== [v9.37.0] AI 认知层：主动建议卡片 + 双层画像 ==================== */
-/* 主动建议卡片：固定在 FAB 上方，最多一条，可看依据 / 反馈有用没用 / 关闭（可沉默原则） */
-.tb-insight-card {
-    position: fixed;
-    left: 16px;
-    right: 16px;
-    bottom: calc(150px + var(--android-nav-bottom, 0px) + env(safe-area-inset-bottom, 0px));
-    max-width: 420px;
-    margin: 0 auto;
-    padding: 12px 14px;
-    border-radius: 16px;
-    background: var(--bg-card, #fff);
-    color: var(--text-primary, #222);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
-    z-index: 1700;
-    opacity: 0;
-    transform: translateY(12px) scale(0.98);
-    transition: opacity .24s ease, transform .24s cubic-bezier(.34, 1.56, .64, 1);
-}
-.tb-insight-card.show { opacity: 1; transform: translateY(0) scale(1); }
-.tb-insight-title { font-size: 12px; color: var(--text-color-light, #999); margin-bottom: 4px; letter-spacing: .3px; }
-.tb-insight-text { font-size: .88rem; line-height: 1.5; }
-.tb-insight-evidence {
-    margin-top: 8px;
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: var(--bg-secondary, #f5f5f5);
-    font-size: .75rem;
-    line-height: 1.5;
-    color: var(--text-color-light, #888);
-}
-.tb-insight-actions { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
-.tb-insight-btn {
-    border: none;
-    background: var(--bg-secondary, #f5f5f5);
-    color: var(--text-primary, #222);
-    font-size: .75rem;
-    padding: 5px 10px;
-    border-radius: 999px;
-    cursor: pointer;
-}
-.tb-insight-btn:active { transform: scale(.96); }
-.tb-insight-close { margin-left: auto; background: transparent; color: var(--text-color-light, #999); font-size: .85rem; }
-
+/* ==================== [v9.37.0] AI 认知层：双层画像 ==================== */
 /* 画像条目：结论 + 依据 + 单条删除（可解释 / 可纠正） */
 .brain-item {
     position: relative;
@@ -9112,228 +9320,6 @@ body:not(.data-ready) .voice-fab {
     margin-bottom: 6px;
 }
 
-/* ============================================================================
-   [v9.42.0] 液态玻璃 Liquid Glass · 第四个卡片风格
-   ----------------------------------------------------------------------------
-   与前三态（纯色 flat / 渐变 gradient / 通透 glass）并列的第四态。
-   结构上复用「通透」的全部材质规则（元素 class 仍为 .glass、body 同时带 .glass-mode）。
-
-   ★ 本版设计准则（按需求修订）：液态玻璃【只做光学，不做调色】。
-     已删除、且不再以任何形式回来的效果：
-       ✗ 动态光照角度（陀螺仪 / 滚动驱动的 --spec-angle 环形高光、内部柔光落点）
-       ✗ 一切改变颜色的滤镜（saturate 增艳、brightness 提亮/压暗、自适应色调）
-       ✗ 白色膜渐变、mix-blend-mode: screen 叠加、彩色折射色散
-     理由：任何提亮/增艳/染色都会让玻璃「颜色偏怪」，且在不同壁纸上表现不一致。
-     玻璃该有的样子由两项纯几何/纯光学的量决定：
-       ① 边缘折射 —— 背后的画面在玻璃边缘被压缩折弯（js/liquid-glass.js 的 SVG 位移滤镜）
-       ② 边缘环高光 —— 一圈明确的亮边 + 顶亮底暗，勾出玻璃的轮廓与厚度
-     二者都与背景颜色无关，因此在任何壁纸上表现一致。
-   ============================================================================ */
-body.liquid-glass {
-    /* ── iOS 液态玻璃的边缘是怎么做的 ──────────────────────────────────
-       真实 Liquid Glass **没有一圈均匀的白描边**。它的边缘是三样东西：
-         ① 透镜折射 —— 背后内容在边缘被压缩弯折（由 SVG 位移滤镜负责）
-         ② 镜面高光 —— **只出现在朝向光源的那一侧**，且快速衰减，是柔光不是硬线
-         ③ 全内反射 —— **背光那一侧反而略微变暗**，形成厚度感
-       差异全在「方向性」：iOS 是 顶部受光 / 底部发暗 / 侧边近乎无；
-       我们之前做成了「四边均匀亮线」，那正是它看着像白框卡片而不是玻璃的原因。
-
-       [v9.42.0 修订] 已删除 `inset 0 0 0 1px rgba(255,255,255,.30)`：
-       它与通透模式自带的 `border: 1px solid rgba(255,255,255,var(--g1-border))`
-       以及 ::after 的描边环**三重叠加**，等于一圈 3.5px 的白边。
-       现在边框透明化（见下方 border-color 规则），只由光学层表达边界。 */
-    --lg-rim:
-        /* 顶部受光：宽而柔（26px 扩散、-16px 收缩），不是一条压在边上的线 */
-        inset 0 12px 26px -16px rgba(255, 255, 255, .34),
-        /* 底部内壁暗：全内反射造成的厚度 */
-        inset 0 -6px 14px -8px rgba(0, 0, 0, .32);
-    --lg-drop: 0 12px 32px -10px rgba(0, 0, 0, .42);
-}
-[data-theme="dark"] body.liquid-glass {
-    --lg-rim:
-        inset 0 12px 26px -16px rgba(255, 255, 255, .26),
-        inset 0 -6px 14px -8px rgba(0, 0, 0, .44);
-    --lg-drop: 0 12px 32px -10px rgba(0, 0, 0, .56);
-}
-/* [v9.42.0] 通透模式给每张卡都加了 `border: 1px solid rgba(255,255,255,var(--g1-border))`。
-   在液态玻璃下这条边框必须去掉 —— 玻璃的边界应该由「折射 + 受光 + 厚度」表达，
-   而不是一圈 CSS 描边；否则与 --lg-rim / ::after 叠加成三道白线。 */
-body.liquid-glass .balance-card-wrapper-finance,
-body.liquid-glass .screen-time-wrapper,
-body.liquid-glass .sleep-card-wrapper,
-body.liquid-glass .balance-card.glass,
-body.liquid-glass .task-card.glass,
-body.liquid-glass .task-card-mini.glass,
-body.liquid-glass .bottom-tabs.glass,
-/* [v9.42.0] 设置页 10 张卡 + 报告页 6 张卡，此前完全没有液态玻璃光学层 */
-body.liquid-glass .settings-section,
-body.liquid-glass .report-section {
-    border-color: transparent !important;
-}
-/* ② + ③ 作用于视觉焦点元素（主卡片 / 底栏胶囊 / FAB / 迷你卡） */
-body.liquid-glass .bottom-tabs.glass,
-body.liquid-glass .fab,
-body.liquid-glass .balance-card-wrapper-finance,
-body.liquid-glass .screen-time-wrapper,
-body.liquid-glass .sleep-card-wrapper,
-body.liquid-glass .task-card.glass,
-body.liquid-glass .task-card-mini.glass,
-body.liquid-glass .balance-card.glass {
-    box-shadow: var(--lg-rim), var(--lg-drop) !important;
-    /* [v9.42.0] 已删除玻璃本体的白色膜渐变（background-image）——
-       它会给整块玻璃叠一层白，等于在改颜色，正是「颜色偏怪」的来源之一。
-       现在玻璃内部完全透明，颜色 100% 来自背后被折射的画面。 */
-}
-/* [v9.42.0] 设置页卡片（.settings-section，10 张）与报告页卡片（.report-section，6 张）。
-   这两类此前只继承通透模式的普通毛玻璃：白描边仍在、没有方向性 rim、没有真折射。
-   ⚠️ 它们的基础规则里**没有 position:relative**，而下面的 ::after 边缘环依赖定位上下文，
-      故这里必须自带，否则环会跑到最近的定位祖先上、整张卡片的边缘全错位。
-   ⚠️ 这两类的通透规则用了 `background: ... !important`（main.css:3727 / 3956），
-      选择器特异性与本段相同，靠**源码顺序**取胜 —— 本段在 9000 行之后，必然覆盖成功。 */
-body.liquid-glass .settings-section,
-body.liquid-glass .report-section {
-    position: relative;
-    box-shadow: var(--lg-rim), var(--lg-drop) !important;
-}
-
-/* ═══════════════════════════════════════════════════════════════════════
-   [v9.42.0] 边缘环高光（specular rim）· 静态版
-   ───────────────────────────────────────────────────────────────────────
-   [v9.42.0 修订] 本段原本用 conic-gradient + --spec-angle 做「随陀螺仪转动的
-   环形镜面高光」，并叠一层 mix-blend-mode:screen 的内部柔光。按需求已全部删除：
-     · 动态光照角度 → 删（陀螺仪/滚动驱动的光源方位，视觉上像"转灯"，很怪）
-     · screen 混合柔光 → 删（它是纯提亮，属于改颜色）
-   改为一条**方向性柔光**：
-     · 纯折射在静止画面下几乎不可见，仍需要一点光来把玻璃轮廓"勾"出来；
-     · 但勾轮廓不等于描边。iOS 的镜面高光只出现在**朝向光源的那一侧**，
-       且亮度沿边缘快速衰减 —— 所以这里用「顶部亮 → 迅速衰减 → 下缘近乎无」，
-       两侧与底边自然几乎不发光，不再是一圈均匀白线。
-     · 强度也随之下调（.55 → .03），因为边框已透明化，这一层是唯一的光了。
-   ═══════════════════════════════════════════════════════════════════════ */
-body.liquid-glass .bottom-tabs.glass::after,
-body.liquid-glass .fab::after,
-body.liquid-glass .balance-card-wrapper-finance::after,
-body.liquid-glass .screen-time-wrapper::after,
-body.liquid-glass .sleep-card-wrapper::after,
-body.liquid-glass .task-card.glass::after,
-body.liquid-glass .task-card-mini.glass::after,
-body.liquid-glass .balance-card.glass::after,
-/* [v9.42.0] 设置页 / 报告页卡片接入同一套边缘环（两者 border-radius 均为 12px，
-   且都没有 overflow:hidden，因此环不会被裁切） */
-body.liquid-glass .settings-section::after,
-body.liquid-glass .report-section::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    padding: 2px;
-    pointer-events: none;
-    z-index: 3;
-    /* 方向性柔光：顶部受光最强，45% 高度后基本消失，下缘近乎无。
-       两侧因取到各自高度处的渐变值而自动变暗 —— 这正是 iOS 的样子。 */
-    background: linear-gradient(180deg,
-        rgba(255, 255, 255, .55)   0%,
-        rgba(255, 255, 255, .30)  16%,
-        rgba(255, 255, 255, .12)  34%,
-        rgba(255, 255, 255, .05)  60%,
-        rgba(255, 255, 255, .03) 100%);
-    /* 挖空中间，只保留一圈环 */
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-}
-/* [v9.42.0] 已删除内部柔光层（原 body.liquid-glass .xxx::before：
-   radial-gradient + mix-blend-mode:screen + --lg-hx/--lg-hy 光源落点）。
-   它只做提亮、且落点会随陀螺仪乱跑，是「颜色偏怪」与「像转灯」的直接来源。 */
-/* 浮层：边缘高光收敛、投影更深（浮层压在最上层，景深要拉开） */
-body.liquid-glass .modal-content,
-body.liquid-glass .bottom-sheet-content,
-body.liquid-glass .global-task-menu {
-    box-shadow: var(--lg-rim), 0 20px 50px -14px rgba(0, 0, 0, .55) !important;
-}
-/* ── 首页三卡（时间余额 / 屏幕时间 / 睡眠时间）样式统一 ──────────────────
-  [v9.42.0 修订] 已删除针对堆叠卡片的全部特殊处理：
-    · 旧的 `--lg-rim-flat`（顶部亮边被换成内投影）
-    · 旧的 `.stacked-cards-container .screen-time-wrapper::after { content: none }`
-      以及对 `.sleep-card-wrapper::after` 同样禁用描边环的规则
-  这两条正是「首页三卡片样式不统一」的根因：
-    · 屏幕时间卡、睡眠时间卡  → **完全没有描边环**
-    · 时间余额卡（未被禁用）  → **有描边环**
-  三张卡因此长得不一样。现在三卡与任务卡、底栏共用同一套规则：
-  同一份 --lg-rim + 同一圈 1.5px 均匀细环 + 同一份底部内壁暗。
-  顶边不再有特殊加亮，交界处也不会再出现「双白线」。 */
-/* 注：堆叠间距（.stacked-cards-container 的负 margin）保持项目原样，不做改动。 */
-/* ── 选中胶囊的流体形变（Liquid Glass 最标志性的动画）──────────────────
-   iOS 26 切换 tab 时，选中玻璃块会被"拉长"再回弹，像一滴液体被牵引。
-   实现要点：动画作用在伪元素上（缩放/圆角），**绝不能动 .tab-indicator 本身**——
-   它的 transform 被 JS 用来做 translateX 定位，动了就会跳位。 */
-@keyframes lg-tab-morph {
-    0%   { transform: scaleX(1)    scaleY(1);    border-radius: 20px; }
-    30%  { transform: scaleX(1.16) scaleY(1.1);  border-radius: 26px; }
-    55%  { transform: scaleX(0.96) scaleY(0.96); border-radius: 18px; }
-    100% { transform: scaleX(1)    scaleY(1);    border-radius: 20px; }
-}
-body.liquid-glass .bottom-tabs.glass .tab-indicator.lg-morph::after,
-body.liquid-glass .bottom-tabs.glass .tab-indicator.lg-morph::before {
-    animation: lg-tab-morph 460ms cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-/* ── 按下反馈（Liquid Glass 的"可按压"质感）──────────────────────────
-   iOS 的玻璃被按下时会被「压下去」：轻微缩小。这是它看起来"有弹性、能按"的
-   关键，也是与静态毛玻璃最容易区分的动态特征之一。 */
-body.liquid-glass .task-card.glass:active,
-body.liquid-glass .task-card-mini.glass:active,
-body.liquid-glass .balance-card-wrapper-finance:active,
-body.liquid-glass .screen-time-wrapper:active,
-body.liquid-glass .sleep-card-wrapper:active {
-    transform: scale(.985);
-    transition: transform 160ms cubic-bezier(0.34, 1.4, 0.64, 1);
-}
-body.liquid-glass .bottom-tabs.glass .tab-button:active {
-    transform: scale(.95);
-}
-/* 底栏选中胶囊：iOS 的选中态是「一块浮起的、更亮的玻璃」，
-   而不是一个实色蓝块。给它独立的玻璃底 + 环形高光 + 上浮投影，
-   并保留自身的 backdrop-filter 以继续折射胶囊下方的内容。 */
-body.liquid-glass .bottom-tabs.glass .tab-indicator {
-    overflow: visible;
-}
-body.liquid-glass .bottom-tabs.glass .tab-indicator::after {
-    content: '';
-    position: absolute;
-    inset: 0 4px;
-    border-radius: 20px;
-    pointer-events: none;
-    /* [v9.42.0] 已删除白色膜渐变与 saturate(180%) —— 两者都在改颜色。
-       选中块现在完全靠【折射 + 亮环 + 上浮投影】成立，颜色来自胶囊下方内容。 */
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    box-shadow:
-        /* [v9.42.0 修订] 与所有卡片同一套：顶部柔光 + 底部内壁暗，无硬描边 */
-        inset 0 8px 18px -12px rgba(255, 255, 255, .40),
-        inset 0 -3px 7px -3px rgba(0, 0, 0, .26),
-        /* 外部：让它明显"浮"在胶囊之上 */
-        0 5px 16px rgba(0, 0, 0, .30);
-}
-/* 选中块的边缘柔光（与主视觉同一套语言：顶部受光、向下衰减） */
-body.liquid-glass .bottom-tabs.glass .tab-indicator::before {
-    content: '';
-    position: absolute;
-    inset: 0 4px;
-    border-radius: 20px;
-    padding: 2px;
-    pointer-events: none;
-    z-index: 2;
-    background: linear-gradient(180deg,
-        rgba(255, 255, 255, .62)   0%,
-        rgba(255, 255, 255, .30)  22%,
-        rgba(255, 255, 255, .10)  55%,
-        rgba(255, 255, 255, .04) 100%);
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask-composite: exclude;
-}
 .brain-item-text { font-size: .85rem; line-height: 1.5; color: var(--text-color); }
 .brain-item-date { margin-left: 6px; font-size: .72rem; color: var(--text-color-light, #999); }
 .brain-item-ev { margin-top: 4px; font-size: .72rem; line-height: 1.45; color: var(--text-color-light, #888); }
@@ -9353,9 +9339,7 @@ body.liquid-glass .bottom-tabs.glass .tab-indicator::before {
 .btn-danger { background: #e5484d; color: #fff; }
 
 @media (prefers-color-scheme: dark) {
-    .brain-item,
-    .tb-insight-evidence,
-    .tb-insight-btn {
+    .brain-item {
         background: rgba(255, 255, 255, .06);
     }
 }
@@ -9401,24 +9385,6 @@ body.liquid-glass .bottom-tabs.glass .tab-indicator::before {
      · 主色态按钮    → 保留主题色，只把文字钉成白色
    全部限定在 body.glass-mode → 纯色/渐变模式零影响。
    ============================================================================ */
-
-/* ---------- A. 固定浮层：Time Bot 主动建议卡片（z-index 1700，最显眼） ---------- */
-body.glass-mode .tb-insight-card {
-    background: rgba(28, 32, 42, 0.86) !important;
-    color: #fff !important;
-    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.42);
-}
-body.glass-mode .tb-insight-text { color: #fff !important; }
-body.glass-mode .tb-insight-title { color: rgba(255, 255, 255, 0.72) !important; }
-body.glass-mode .tb-insight-evidence {
-    background: rgba(255, 255, 255, 0.12) !important;
-    color: rgba(255, 255, 255, 0.78) !important;
-}
-body.glass-mode .tb-insight-btn {
-    background: rgba(255, 255, 255, 0.16) !important;
-    color: #fff !important;
-}
-body.glass-mode .tb-insight-close { color: rgba(255, 255, 255, 0.72) !important; }
 
 /* ---------- B. 常驻状态 / 内联按钮（直接位于页面背景上，深字不可读） ---------- */
 body.glass-mode .native-sync-badge,
@@ -9496,7 +9462,6 @@ body.glass-mode .bd-reason,
 body.glass-mode .bd-bar-label,
 body.glass-mode .ai-settings-head-note,
 body.glass-mode .ai-model-row-desc,
-body.glass-mode .ai-segmented-item,
 body.glass-mode .detect-result-detail,
 body.glass-mode .whitelist-item-pkg,
 body.glass-mode .app-dropdown-item-pkg,
@@ -9529,3 +9494,68 @@ body.glass-mode .export-range-grid button.active {
     color: #fff !important;
     border-color: transparent !important;
 }
+
+/* ============================================================
+   [sleep-duration-wheel] 入睡时长：长按数字就地展开
+   只有数字本身做合成层动画；不出现面板、遮罩、边框、确认按钮
+   ============================================================ */
+.sdp-num {
+    position: relative;
+    display: inline-block;
+    min-width: 54px;
+    text-align: center;
+    padding: 2px 4px;
+    margin: 0 -2px;
+    border-radius: 8px;
+    font-size: 1.18rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-color);
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: color .16s, opacity .14s cubic-bezier(.4,0,.2,1), transform .14s cubic-bezier(.4,0,.2,1);
+}
+.sdp-num:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(var(--color-primary-rgb), .24); }
+.sdp-num.picked { opacity: 0; transform: scale(.94); }
+.sdp-num.sdp-settle { animation: sdpSettle .24s cubic-bezier(.2,.8,.3,1.25); }
+@keyframes sdpSettle { 0% { transform: scale(1.07); } 55% { transform: scale(.985); } 100% { transform: scale(1); } }
+
+.sdp-layer {
+    position: fixed; inset: 0; z-index: 2100;
+    pointer-events: none; overflow: visible;
+    perspective: 620px;
+    --sdp-halo: rgba(255, 255, 255, .92);
+}
+body.dark-mode .sdp-layer { --sdp-halo: rgba(30, 36, 46, .94); }
+body.glass-mode .sdp-layer { --sdp-halo: rgba(8, 18, 36, .50); }
+.sdp-layer[hidden] { display: none; }
+/* 轻点唤起后接管整屏指针：点数字选中、点其他位置取消；仍无任何背景/边框/遮罩 */
+.sdp-layer.sdp-live { pointer-events: auto; }
+.sdp-col { position: absolute; left: 0; top: 0; width: 150px; height: 0; transform-style: preserve-3d; }
+.sdp-layer .sdp-slot {
+    position: absolute; left: 0; right: 0; top: -22px; height: 44px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 1.18rem; font-weight: 600; font-variant-numeric: tabular-nums;
+    color: var(--text-color);
+    will-change: transform, opacity;
+    pointer-events: none;
+    backface-visibility: hidden;
+    text-shadow: 0 0 12px var(--sdp-halo), 0 1px 3px var(--sdp-halo);
+}
+.sdp-layer .sdp-slot.sel { color: var(--color-primary); font-weight: 800; }
+body.dark-mode .sdp-layer .sdp-slot { color: var(--text-color); }
+body.glass-mode .sdp-layer .sdp-slot { color: rgba(255, 255, 255, .94); text-shadow: 0 0 14px var(--sdp-halo), 0 1px 4px rgba(0, 0, 0, .45); }
+body.glass-mode .sdp-layer .sdp-slot.sel { color: #fff; }
+
+.sdp-edge {
+    position: fixed; z-index: 2101; left: 0; top: 0;
+    padding: 3px 9px; border-radius: 8px;
+    background: var(--color-warning, #ff9800); color: #2b1a00;
+    font-size: .64rem; font-weight: 700; white-space: nowrap;
+    pointer-events: none; opacity: 0;
+    transform: translate(-50%, -4px);
+    transition: opacity .14s, transform .18s;
+}
+.sdp-edge.show { opacity: 1; transform: translate(-50%, 0); }
