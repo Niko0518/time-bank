@@ -1,4 +1,4 @@
-﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿<!DOCTYPE html>
+﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
@@ -946,7 +946,7 @@
                         <div>💎 四大维度都是你每天的行为训练出来的哦！</div>
                         <div style="text-align: right;">--时间银行</div>
                     </div>
-                    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                    <div class="modal-footer">
                         <button class="btn btn-secondary" onclick="disableRecommendInfoButton()">不再显示</button>
                     </div>
                 </div>
@@ -1099,9 +1099,9 @@
                             <div class="desc">条形图参考的午睡起止时间（不影响奖励）</div>
                         </div>
                         <div class="controls" style="white-space:nowrap;">
-                            <input type="time" id="napPlanStartInput" value="12:00" style="width: auto; max-width: 110px;">
+                            <input type="time" id="napPlanStartInput" data-dtw-size="compact" value="12:00" style="width: auto; max-width: 110px;">
                             <span style="color: var(--text-color-light);">~</span>
-                            <input type="time" id="napPlanEndInput" value="14:00" style="width: auto; max-width: 110px;">
+                            <input type="time" id="napPlanEndInput" data-dtw-size="compact" value="14:00" style="width: auto; max-width: 110px;">
                         </div>
                     </div>
 
@@ -1156,23 +1156,60 @@
                     </div>
                     <!-- 入睡时间 -->
                     <div class="setting-group-title">🌙 入睡时间</div>
-                    <div class="setting-row">
-                        <div style="flex: 1;">
-                            <input type="date" id="manualSleepDate" class="form-input" style="width: 100%;">
+                    <!-- [v9.45.2] 日期 / 时刻改成补录任务那套长按数字滚轮（复用 app-2/app-sleep 的 sdp 引擎）；
+                         原 input 仍是唯一取值来源（隐藏），滚轮只向它们写值并派发 input/change，
+                         脏标记、起床日期联动、预览、校验与落库字段全部不变。 -->
+                    <div class="sleep-wheel-block">
+                        <input type="date" id="manualSleepDate" hidden>
+                        <input type="time" id="manualSleepTime" value="22:30" hidden>
+                        <div class="bd-date-grid">
+                            <div class="sdp-field bd-date-field bd-date-field-year" data-sdp-scene="manSleepY" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="入睡年份，长按选择">2026</span></span>
+                                <span class="bd-unit">年</span>
+                            </div>
+                            <div class="sdp-field bd-date-field" data-sdp-scene="manSleepM" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="入睡月份，长按选择">11</span></span>
+                                <span class="bd-unit">月</span>
+                            </div>
+                            <div class="sdp-field bd-date-field" data-sdp-scene="manSleepD" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="入睡日期，长按选择">25</span></span>
+                                <span class="bd-unit">日</span>
+                            </div>
                         </div>
-                        <div style="width: 100px; margin-left: 8px;">
-                            <input type="time" id="manualSleepTime" class="form-input" value="22:30" style="width: 100%;">
+                        <div class="sleep-wheel-time">
+                            <div class="sdp-field" data-sdp-scene="manSleepT" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="入睡小时，长按选择">22</span></span>
+                                <span class="sleep-alarm-sep">:</span>
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="m" role="button" tabindex="0" aria-label="入睡分钟，长按选择">30</span></span>
+                            </div>
                         </div>
                     </div>
                     
                     <!-- 起床时间 -->
                     <div class="setting-group-title">☀️ 起床时间</div>
-                    <div class="setting-row">
-                        <div style="flex: 1;">
-                            <input type="date" id="manualWakeDate" class="form-input" style="width: 100%;">
+                    <div class="sleep-wheel-block">
+                        <input type="date" id="manualWakeDate" hidden>
+                        <input type="time" id="manualWakeTime" value="06:30" hidden>
+                        <div class="bd-date-grid">
+                            <div class="sdp-field bd-date-field bd-date-field-year" data-sdp-scene="manWakeY" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="起床年份，长按选择">2026</span></span>
+                                <span class="bd-unit">年</span>
+                            </div>
+                            <div class="sdp-field bd-date-field" data-sdp-scene="manWakeM" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="起床月份，长按选择">11</span></span>
+                                <span class="bd-unit">月</span>
+                            </div>
+                            <div class="sdp-field bd-date-field" data-sdp-scene="manWakeD" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="起床日期，长按选择">26</span></span>
+                                <span class="bd-unit">日</span>
+                            </div>
                         </div>
-                        <div style="width: 100px; margin-left: 8px;">
-                            <input type="time" id="manualWakeTime" class="form-input" value="06:30" style="width: 100%;">
+                        <div class="sleep-wheel-time">
+                            <div class="sdp-field" data-sdp-scene="manWakeT" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="起床小时，长按选择">06</span></span>
+                                <span class="sleep-alarm-sep">:</span>
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="m" role="button" tabindex="0" aria-label="起床分钟，长按选择">30</span></span>
+                            </div>
                         </div>
                     </div>
                     
@@ -1205,61 +1242,68 @@
                 <div class="modal-body">
                     <!-- 入睡时间 -->
                     <div class="setting-group-title">🌙 实际入睡时间</div>
-                    <div class="setting-row">
-                        <div style="flex: 1;">
-                            <input type="date" id="preciseImportBedDate" class="form-input" style="width: 100%;">
+                    <!-- [v9.45.2] 同「手动添加睡眠记录」：日期 / 时刻改用长按数字滚轮；
+                         原 input（隐藏）仍是唯一取值来源，默认值仍由 showPreciseImportModal 置空，
+                         滚轮在空值上显示「—」，首次拨动才写入真实 HH:MM。 -->
+                    <div class="sleep-wheel-block">
+                        <input type="date" id="preciseImportBedDate" hidden>
+                        <input type="time" id="preciseImportBedTime" value="23:00" hidden>
+                        <div class="bd-date-grid">
+                            <div class="sdp-field bd-date-field bd-date-field-year" data-sdp-scene="piBedY" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="实际入睡年份，长按选择">2026</span></span>
+                                <span class="bd-unit">年</span>
+                            </div>
+                            <div class="sdp-field bd-date-field" data-sdp-scene="piBedM" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="实际入睡月份，长按选择">11</span></span>
+                                <span class="bd-unit">月</span>
+                            </div>
+                            <div class="sdp-field bd-date-field" data-sdp-scene="piBedD" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="实际入睡日期，长按选择">25</span></span>
+                                <span class="bd-unit">日</span>
+                            </div>
                         </div>
-                        <div style="width: 110px; margin-left: 8px;">
-                            <input type="time" id="preciseImportBedTime" class="form-input" value="23:00" style="width: 100%;">
+                        <div class="sleep-wheel-time">
+                            <div class="sdp-field" data-sdp-scene="piBedT" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="实际入睡小时，长按选择">—</span></span>
+                                <span class="sleep-alarm-sep">:</span>
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="m" role="button" tabindex="0" aria-label="实际入睡分钟，长按选择">—</span></span>
+                            </div>
                         </div>
                     </div>
 
                     <!-- 醒来时间 -->
                     <div class="setting-group-title">☀️ 实际醒来时间</div>
-                    <div class="setting-row">
-                        <div style="flex: 1;">
-                            <input type="date" id="preciseImportWakeDate" class="form-input" style="width: 100%;">
+                    <div class="sleep-wheel-block">
+                        <input type="date" id="preciseImportWakeDate" hidden>
+                        <input type="time" id="preciseImportWakeTime" value="07:00" hidden>
+                        <div class="bd-date-grid">
+                            <div class="sdp-field bd-date-field bd-date-field-year" data-sdp-scene="piWakeY" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="实际醒来年份，长按选择">2026</span></span>
+                                <span class="bd-unit">年</span>
+                            </div>
+                            <div class="sdp-field bd-date-field" data-sdp-scene="piWakeM" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="实际醒来月份，长按选择">11</span></span>
+                                <span class="bd-unit">月</span>
+                            </div>
+                            <div class="sdp-field bd-date-field" data-sdp-scene="piWakeD" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="实际醒来日期，长按选择">26</span></span>
+                                <span class="bd-unit">日</span>
+                            </div>
                         </div>
-                        <div style="width: 110px; margin-left: 8px;">
-                            <input type="time" id="preciseImportWakeTime" class="form-input" value="07:00" style="width: 100%;">
-                        </div>
-                    </div>
-
-                    <!-- 来源设备 -->
-                    <div class="setting-group-title">数据来源设备</div>
-                    <div class="setting-row">
-                        <div style="flex: 1;">
-                            <input type="text" id="preciseImportDevice" class="form-input" placeholder="例如：华为手环9" style="width: 100%;">
-                        </div>
-                    </div>
-
-                    <!-- 粘贴识别 -->
-                    <div class="setting-group-title">或粘贴设备读数</div>
-                    <div class="setting-row">
-                        <div style="flex: 1;">
-                            <input type="text" id="preciseImportPaste" class="form-input" placeholder="23:12 入睡 07:03 醒来" style="width: 100%;">
-                        </div>
-                        <div style="margin-left: 8px;">
-                            <button class="btn btn-secondary" type="button" id="preciseImportPasteBtn">识别</button>
+                        <div class="sleep-wheel-time">
+                            <div class="sdp-field" data-sdp-scene="piWakeT" data-sdp-mode="time">
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="实际醒来小时，长按选择">—</span></span>
+                                <span class="sleep-alarm-sep">:</span>
+                                <span class="sdp-box"><span class="sdp-num" data-sdp-unit="m" role="button" tabindex="0" aria-label="实际醒来分钟，长按选择">—</span></span>
+                            </div>
                         </div>
                     </div>
 
-                    <!-- 预览 -->
-                    <div class="setting-group manual-sleep-preview" style="background: var(--bg-secondary); border-radius: 8px; padding: 12px; margin-top: 16px;">
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-                            <span class="preview-label">实际睡眠时长</span>
-                            <span class="preview-value" id="preciseImportDuration">--</span>
-                        </div>
-                        <div style="display: flex; justify-content: space-between;">
-                            <span class="preview-label">本次角色</span>
-                            <span class="preview-value" id="preciseImportCompare">--</span>
-                        </div>
-                    </div>
-
-                    <div class="precise-import-hint">
-                        只做<b>夜间睡眠</b>。<br>
-                        · 这一夜<b>还没有记录睡眠</b>时：本条即该夜睡眠记录 —— 按睡眠规则结算奖惩并计入统计；<br>
-                        · 这一夜<b>已有记录睡眠</b>时：两条<b>平级并存、互为参考</b>，按设置里的「<b>奖励依据</b>」决定用哪一条发奖。
+                    <!-- [v9.45.2] 差值说明：固定占位「入睡差 / 醒来差 / 时长差」三行，
+                         有数据就填、缺数据保持「—」，避免选完时间后整块出现把弹窗撑高。 -->
+                    <div class="precise-import-diff" id="preciseImportDiff">
+                        <div class="precise-import-diff-title">与「记录睡眠」的差值</div>
+                        <div class="precise-import-diff-grid" id="preciseImportDiffGrid"></div>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -1555,7 +1599,7 @@
                         <div class="setting-name">未完成习惯提醒</div>
                     </div>
                     <div class="setting-controls">
-                        <input type="time" id="habitNudgeTime" class="threshold-input" style="width: 82px;" onchange="updateHabitNudgeTime()">
+                        <input type="time" id="habitNudgeTime" class="threshold-input" data-dtw-size="compact" style="width: 82px;" onchange="updateHabitNudgeTime()">
                         <label class="switch">
                             <input type="checkbox" id="habitNudgeToggle" onchange="toggleHabitNudge()">
                             <span class="slider"></span>
@@ -1835,8 +1879,8 @@
                             <div class="setting-name">手动记录</div>
                             <div class="setting-desc">补录指定日期的屏幕时间（覆盖自动）</div>
                         </div>
-                        <div style="display: flex; gap: 8px; width: 100%; align-items: center;">
-                            <input type="date" id="manualScreenTimeDate" style="flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-color); color: var(--text-color); font-size: 0.85rem;">
+                        <div style="display: flex; gap: 8px; width: 100%; align-items: center; flex-wrap: wrap;">
+                            <input type="date" id="manualScreenTimeDate" data-dtw-size="compact" style="flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-color); color: var(--text-color); font-size: 0.85rem;">
                             <input type="number" id="manualScreenTimeMinutes" placeholder="分钟" min="0" style="width: 80px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-color); color: var(--text-color); font-size: 0.85rem;">
                             <button class="btn btn-primary" onclick="addManualScreenTimeRecord()" style="padding: 8px 14px; font-size: 0.85rem; white-space: nowrap;">记录</button>
                         </div>
@@ -1888,7 +1932,7 @@
                     <div class="setting-item" onclick="showSleepSettingsModal()" style="cursor: pointer;">
                         <div class="setting-info">
                             <div class="setting-name">夜间睡眠计划</div>
-                            <div class="setting-desc" id="nightSleepSettingsSummary">22点30分入睡 · 8小时15分钟 · 奖励60分钟</div>
+                            <div class="setting-desc" id="nightSleepSettingsSummary">22:30入睡 · 8小时15分钟 · 奖励60分钟</div>
                         </div>
                         <div class="setting-controls">
                             <span style="color: var(--text-color-light); font-size: 1.2rem;">›</span>
@@ -2049,16 +2093,19 @@
                 <details>
 <summary>版本更新日志</summary>
                     <div class="version-history-item">
-                        <p><strong>版本 v9.43.0 (2026-11-22)</strong> ⏰ <b>入睡闹钟更好用：长按数字选时长/时间</b></p>
+                        <p><strong>版本 v9.43.0 (2026-11-22)</strong> ⏰ <b>长按数字选时间：全应用统一手感</b></p>
                         <ul>
                             <li><strong>[UX]</strong> 🛏️ <b>「准备入睡」卡片重新排版</b>：睡眠模式与闹钟合成一块，配置区改成「列名在上、数字在下」的两行两列；「启用闹钟」「设置系统闹钟」两个开关同一排、靠右对齐，关闭后整块平滑收起并记住上次选择。</li>
-                            <li><strong>[UX]</strong> 👆 <b>长按数字就地展开滚轮</b>：「按时长」和「按时间」共用同一套手感——长按数字就地展开一列数字，手指不抬起直接上下滑，松手即确定；逐格咔哒音与轻微振动、分钟循环、点外部取消，两种模式数字位置完全对齐。</li>
+                            <li><strong>[UX]</strong> 👆 <b>长按数字就地展开滚轮</b>：「按时长」和「按时间」共用同一套手感——长按数字就地展开一列数字，手指不抬起直接上下滑，松手即确定；逐格咔哒音与轻微振动、分钟循环、点外部取消，两种模式数字位置完全对齐。补录任务、睡眠补录、导入实际睡眠、提醒时间与导出范围也都能这样选，不再弹系统选择器。</li>
+                            <li><strong>[Feat]</strong> 🎯 <b>长按「开始」给这次设目标</b>：开始任务前长按「开始」可临时设定本次目标时长，只影响进度提示与达标提醒，不改变金额和习惯计数；不设就按任务自己的目标计时。</li>
                             <li><strong>[UX]</strong> ⏱️ <b>分钟统一 5 分钟一档</b>：小睡与夜间的分钟都按 5、10、15……选择，5 分钟档可直接表达，不用为凑整多睡。</li>
                             <li><strong>[UX]</strong> 📊 <b>睡眠报告更好读</b>：计划列与记录列结构一致；表格、卡片条形、图表刻度、报告抬头、近 7 日与总分统一写成 22:30 / 8h15m / ±35m；来源列按实际显示「记录」或「实际」，末列改为「差值」。</li>
-                            <li><strong>[Fix]</strong> 📥 <b>导入实际睡眠不再预填</b>：导入弹窗不再把记录睡眠的时刻预填成设备读数，避免把记录值误当实测值保存；说明弹窗里「彩色条」的描述也已纠正。</li>
-                            <li><strong>[UX]</strong> ⏱️ <b>时间说法统一</b>：所有代表时长的「分」都改成「分钟」，代表时刻的统一写成「21点35分」；小睡报告按钮改为「更改小睡计划」、设置页「小睡参数」改为「日间小睡计划」，并移除相关标题里的表情符号。</li>
+                            <li><strong>[Fix]</strong> 📥 <b>导入实际睡眠不再预填</b>：导入弹窗不再把记录睡眠的时刻预填成设备读数，避免把记录值误当实测值保存；说明弹窗里「彩色条」的描述也已纠正；弹窗还新增了入睡差、醒来差、时长差三行说明，并去掉了「数据来源设备」输入。</li>
+                            <li><strong>[Fix]</strong> 🔄 <b>睡眠记录同步与撤回更稳</b>：另一台设备删除睡眠记录后，本机卡片与统计会立即刷新；撤回睡眠记录只在云端删除成功后回滚余额，并自动把该夜奖惩归位。</li>
+                            <li><strong>[UX]</strong> ⏱️ <b>时间说法统一</b>：所有代表时长的「分」都改成「分钟」，代表时刻统一成 24 小时制「21:35」；计时徽章不足 1 小时会保留秒（如 5m30s）；小睡报告按钮改为「更改小睡计划」、设置页「小睡参数」改为「日间小睡计划」，并移除相关标题里的表情符号。</li>
                             <li><strong>[UX]</strong> 🎛️ <b>滑动开关手感统一</b>：所有开关统一为 0.18 秒、42×24、18px 滑块，并补齐深色与通透模式的轨道颜色。</li>
                             <li><strong>[Fix]</strong> 🪟 <b>修复「通透强度」失灵</b>：把滑块拖到较低档位后卡片模糊与透明度不再冻结，0% 档也不会再自己弹回 90%。</li>
+                            <li><strong>[UX]</strong> ✨ <b>细节打磨</b>：迷你卡与标准卡切换时标题不再出现重影；近 7 日小睡条形图可以直接点开报告。</li>
                         </ul>
                     </div>
                     <div class="version-history-item">
@@ -3143,7 +3190,7 @@
                     <div>• 蓝色三角指示当前时间位置</div>
                     <div>• 向上滚动自动加载更早日期</div>
                 </div>
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                <div class="modal-footer">
                     <button class="btn btn-secondary" onclick="disableFlowChartInfoButton()">不再显示</button>
                 </div>
             </div>
@@ -3165,7 +3212,7 @@
                     <div>💎 真的很好玩！！！</div>
                     <div style="text-align: right;">--开发者</div>
                 </div>
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                <div class="modal-footer">
                     <button class="btn btn-secondary" onclick="disableAllTasksInfoButton()">不再显示</button>
                 </div>
             </div>
@@ -3190,7 +3237,7 @@
                     <div>- 长按显示详情弹窗，可滑动切换日期</div>
                     <div>- 长按 3 秒后自动进入日详情页</div>
                 </div>
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                <div class="modal-footer">
                     <button class="btn btn-secondary" onclick="disableActivityHeatmapInfoButton()">不再显示</button>
                 </div>
             </div>
@@ -3215,7 +3262,7 @@
                     <div>🥚 当时我长按着转了一下午</div>
                     <div style="text-align: right;">--开发者</div>
                 </div>
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                <div class="modal-footer">
                     <button class="btn btn-secondary" onclick="disableKpiDashboardInfoButton()">不再显示</button>
                 </div>
             </div>
@@ -3237,7 +3284,7 @@
                     <div>- 长按显示详情弹窗，可拖动切换其他扇区</div>
                     <div>- 长按 3 秒自动进入详情页</div>
                 </div>
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                <div class="modal-footer">
                     <button class="btn btn-secondary" onclick="disableChartAnalysisInfoButton()">不再显示</button>
                 </div>
             </div>
@@ -3255,7 +3302,7 @@
                 <div style="display: grid; gap: 8px;">
                     <div>- 点击表头可按总时间、次数、平均时间排序（再次点击切换升/降序）。</div>
                 </div>
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                <div class="modal-footer">
                     <button class="btn btn-secondary" onclick="disableTableInfoButton()">不再显示</button>
                 </div>
             </div>
@@ -3277,7 +3324,7 @@
                     <div>- 长按 3 秒自动进入详情页</div>
                     <div>- 快速左右滑动可切换获得/消费图表</div>
                 </div>
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                <div class="modal-footer">
                     <button class="btn btn-secondary" onclick="disableTrendInfoButton()">不再显示</button>
                 </div>
             </div>
@@ -3300,7 +3347,7 @@
                     <div><strong>🚀 首次启用</strong>：不追溯历史，仅从启用当日/次日开始检测</div>
                 </div>
                 <p style="font-size: 0.85rem; color: var(--text-color-light);">提示：如果自动检测补录失败，可在任务菜单点“🤖 自动检测”触发。</p>
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                <div class="modal-footer">
                     <button class="btn btn-secondary" onclick="disableAutoDetectInfoButton()">不再显示</button>
                 </div>
             </div>
@@ -3325,7 +3372,7 @@
                     <div><strong>📊 分类归属</strong>：可在设置中选择奖励/扣除归属的分类</div>
                 </div>
                 <p style="font-size: 0.85rem; color: var(--text-color-light);">提示：点击或滑动卡片顶部可展开/收起，点击展开后的卡片可进入屏幕时间详情页。</p>
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                <div class="modal-footer">
                     <button class="btn btn-secondary" onclick="disableScreenTimeInfoButton()">不再显示</button>
                 </div>
             </div>
@@ -3347,7 +3394,7 @@
                     <div><strong>📚 多任务堆叠</strong>：存在多个悬浮窗时，自动堆叠，长按可展开/再次堆叠</div>
                 </div>
                 <p style="font-size: 0.85rem; color: var(--text-color-light);">提示：设置中为全局开关，任务编辑页可单独设置每个任务的悬浮窗。</p>
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                <div class="modal-footer">
                     <button class="btn btn-secondary" onclick="disableFloatingTimerInfoButton()">不再显示</button>
                 </div>
             </div>
@@ -3389,8 +3436,8 @@
                 <div class="modal-title" id="confirmModalTitle">确认</div>
                 <button class="close-btn" onclick="resolveConfirm(false)">×</button>
             </div>
-            <div id="confirmModalContent" style="color: var(--text-color); margin-bottom: 20px; white-space: pre-wrap;"></div>
-            <div style="display: flex; gap: 12px; justify-content: flex-end;">
+            <div id="confirmModalContent" style="color: var(--text-color); white-space: pre-wrap;"></div>
+            <div class="modal-footer">
                 <button class="btn btn-secondary" onclick="resolveConfirm(false)">取消</button>
                 <button class="btn btn-primary" onclick="resolveConfirm(true)">确定</button>
             </div>
@@ -3403,11 +3450,11 @@
                 <div class="modal-title">删除方式</div>
                 <button class="close-btn" onclick="resolveTaskDeleteMode(null)">×</button>
             </div>
-            <div id="taskDeleteModeContent" style="color: var(--text-color); margin-bottom: 20px; white-space: pre-wrap;"></div>
-            <div style="display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end;">
+            <div id="taskDeleteModeContent" style="color: var(--text-color); white-space: pre-wrap;"></div>
+            <div class="dialog-actions dialog-actions-auto">
                 <button class="btn btn-secondary" onclick="resolveTaskDeleteMode('task-only')">仅删除任务</button>
                 <button class="btn btn-danger" onclick="resolveTaskDeleteMode('task-and-transactions')">删除任务及交易记录</button>
-                <button class="btn" onclick="resolveTaskDeleteMode(null)">取消</button>
+                <button class="btn btn-secondary" onclick="resolveTaskDeleteMode(null)">取消</button>
             </div>
         </div>
     </div>
@@ -3421,75 +3468,124 @@
     </div>
 
     <div class="modal" id="backdateModal">
-        <div class="modal-content">
-            <div class="modal-header">
-                <div class="modal-title" id="backdateModalTitle">补录任务</div>
-                <button class="close-btn" onclick="hideBackdateModal()">×</button>
+        <div class="modal-content bd-modal-content">
+            <div class="modal-header bd-modal-header">
+                <div class="bd-heading">
+                    <div class="modal-title" id="backdateModalTitle">补录任务</div>
+                    <div class="bd-subtitle">轻点或长按数字即可调整</div>
+                </div>
+                <button type="button" class="close-btn" onclick="hideBackdateModal()" aria-label="关闭补录弹窗">×</button>
             </div>
-            
-            <!-- [v5.6.0] 智能检测功能已移除，改用自动补录系统 -->
-            
+
+            <!-- 智能检测功能已移除，改用自动补录系统。 -->
             <form id="backdateForm" onsubmit="saveBackdate(event)">
                 <input type="hidden" id="backdateTaskId">
-                <div class="form-group">
-                    <label class="form-label">任务名称</label>
-                    <p id="backdateTaskName" style="font-weight: 500;"></p>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">补录日期 *</label>
-                    <input type="date" id="backdateDate" class="form-input" required>
-                </div>
-                <!-- [v9.38.0] 发生时刻（可选）——仅「按次」类任务显示，沿用原有表单样式：
-                     留空 = 只记得是这一天（只记录日期，不编造时刻）；填写 = 记录你给的真实时刻。
-                     计时类任务不显示本项（「按起止时间」模式的开始时间本身即发生时刻）。 -->
-                <div class="form-group" id="backdateOccurredTimeGroup">
-                    <label class="form-label">发生时刻（可选）</label>
-                    <input type="time" id="backdateOccurredTime" class="form-input">
-                    <div class="error-message" id="backdateOccurredTimeError"></div>
-                </div>
-                <div class="form-group" id="backdateModeSwitchContainer">
-                    <label class="form-label">补录模式</label>
-                    <div class="mode-switch">
-                        <button type="button" class="active" data-mode="duration" onclick="switchBackdateMode('duration')">按时长</button>
-                        <button type="button" data-mode="range" onclick="switchBackdateMode('range')">按起止时间</button>
-                    </div>
+
+                <div class="bd-task-summary">
+                    <span class="bd-task-label">任务名称</span>
+                    <p id="backdateTaskName" class="bd-task-name"></p>
                 </div>
 
-                <div id="backdateDurationMode">
-                    <div class="form-group">
-                        <label class="form-label">总时长 *</label>
-                        <div class="input-group">
-                            <input type="number" id="backdateHours" class="form-input" placeholder="0" min="0"> <span>小时</span>
-                            <input type="number" id="backdateMinutes" class="form-input" placeholder="0" min="0" max="59"> <span>分钟</span>
+                <section class="bd-card bd-date-card" aria-labelledby="bdDateTitle">
+                    <div class="bd-card-title" id="bdDateTitle">补录日期</div>
+                    <!-- 年 / 月 / 日复用既有 sdp 滚轮；隐藏日期输入仍是唯一取值与校验来源。 -->
+                    <input type="date" id="backdateDate" class="form-input" hidden>
+                    <div class="bd-date-grid" id="bdDateWheel">
+                        <div class="sdp-field bd-date-field bd-date-field-year" data-sdp-scene="bdDateY" data-sdp-mode="time">
+                            <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="补录年份，长按选择">2026</span></span>
+                            <span class="bd-unit">年</span>
                         </div>
-                        <div class="error-message" id="backdateDurationError"></div>
+                        <div class="sdp-field bd-date-field" data-sdp-scene="bdDateM" data-sdp-mode="time">
+                            <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="补录月份，长按选择">11</span></span>
+                            <span class="bd-unit">月</span>
+                        </div>
+                        <div class="sdp-field bd-date-field" data-sdp-scene="bdDateD" data-sdp-mode="time">
+                            <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="补录日期，长按选择">25</span></span>
+                            <span class="bd-unit">日</span>
+                        </div>
                     </div>
-                </div>
+                </section>
 
-                <div id="backdateRangeMode" class="hidden">
-                    <div class="form-group">
-                        <label class="form-label">开始时间 *</label>
-                        <input type="time" id="backdateStartTime" class="form-input">
-                        <div class="error-message" id="backdateStartTimeError"></div>
+                <section class="bd-card bd-period-card" aria-labelledby="bdPeriodTitle">
+                    <div class="bd-section-head">
+                        <div class="bd-card-title" id="bdPeriodTitle">补录时段</div>
                     </div>
-                    <div class="form-group">
-                        <label class="form-label">结束时间 *</label>
-                        <input type="time" id="backdateEndTime" class="form-input">
-                        <div class="error-message" id="backdateEndTimeError"></div>
+
+                    <!-- 仅按次类任务显示；留空仍只记录日期，可信度与落库规则不变。 -->
+                    <div id="backdateOccurredTimeGroup" class="bd-occurred">
+                        <label class="form-label" for="backdateOccurredTime">发生时刻（可选）</label>
+                        <input type="time" id="backdateOccurredTime" class="form-input" data-dtw-size="compact">
+                        <div class="error-message" id="backdateOccurredTimeError"></div>
                     </div>
-                </div>
-                
-                <div id="backdateCountMode" class="hidden">
-                    <div class="form-group">
-                        <label class="form-label">补录次数 *</label>
-                        <div class="input-group">
-                            <input type="number" id="backdateCount" class="form-input" value="1" min="1" style="width: 100px;"> <span>次</span>
+
+                    <!-- 时长独占一行，开始 / 结束等宽并排；三种值仍由原联动逻辑同步。 -->
+                    <div id="backdateWheelMode">
+                        <span class="bd-link-badge">相互联动</span>
+                        <input type="number" id="backdateHours" class="form-input" placeholder="0" min="0" hidden>
+                        <input type="number" id="backdateMinutes" class="form-input" placeholder="0" min="0" max="59" hidden>
+                        <input type="time" id="backdateStartTime" class="form-input" hidden>
+                        <input type="time" id="backdateEndTime" class="form-input" hidden>
+
+                        <div class="bd-duration-block">
+                            <div class="bd-block-title">持续时长</div>
+                            <div class="bd-dur-grid">
+                                <div class="bd-dur-cell">
+                                    <div class="sdp-field" data-sdp-scene="bdDur" data-sdp-mode="duration">
+                                        <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="补录时长小时，长按选择">0</span></span>
+                                    </div>
+                                    <span class="bd-unit">小时</span>
+                                </div>
+                                <div class="bd-dur-cell">
+                                    <div class="sdp-field" data-sdp-scene="bdDur" data-sdp-mode="duration">
+                                        <span class="sdp-box"><span class="sdp-num" data-sdp-unit="m" role="button" tabindex="0" aria-label="补录时长分钟，长按选择">30</span></span>
+                                    </div>
+                                    <span class="bd-unit">分钟</span>
+                                </div>
+                            </div>
+                            <div class="error-message bd-col-error" id="backdateDurationError"></div>
+                        </div>
+
+                        <div class="bd-sync-divider" aria-hidden="true"><span>时长与起止时刻同步</span></div>
+
+                        <div class="bd-time-grid">
+                            <div class="bd-time-block">
+                                <div class="bd-block-title">开始时刻</div>
+                                <div class="bd-time-line">
+                                    <div class="sdp-field" data-sdp-scene="bdStart" data-sdp-mode="time">
+                                        <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="开始时间小时，长按选择">00</span></span>
+                                        <span class="sleep-alarm-sep">:</span>
+                                        <span class="sdp-box"><span class="sdp-num" data-sdp-unit="m" role="button" tabindex="0" aria-label="开始时间分钟，长按选择">00</span></span>
+                                    </div>
+                                </div>
+                                <div class="error-message bd-col-error" id="backdateStartTimeError"></div>
+                            </div>
+                            <div class="bd-time-block">
+                                <div class="bd-block-title">结束时刻</div>
+                                <div class="bd-time-line">
+                                    <div class="sdp-field" data-sdp-scene="bdEnd" data-sdp-mode="time">
+                                        <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="结束时间小时，长按选择">00</span></span>
+                                        <span class="sleep-alarm-sep">:</span>
+                                        <span class="sdp-box"><span class="sdp-num" data-sdp-unit="m" role="button" tabindex="0" aria-label="结束时间分钟，长按选择">00</span></span>
+                                    </div>
+                                </div>
+                                <div class="error-message bd-col-error" id="backdateEndTimeError"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="backdateCountMode" class="hidden">
+                        <div class="bd-count-row">
+                            <label class="form-label" for="backdateCount">补录次数 *</label>
+                            <div class="input-group">
+                                <input type="number" id="backdateCount" class="form-input" value="1" min="1">
+                                <span>次</span>
+                            </div>
                         </div>
                         <div class="error-message" id="backdateCountError"></div>
                     </div>
-                </div>
+                </section>
 
-                <div class="form-buttons">
+                <div class="form-buttons bd-form-buttons">
                     <button type="button" class="btn btn-secondary" onclick="hideBackdateModal()">取消</button>
                     <button type="submit" class="btn btn-primary">确认补录</button>
                 </div>

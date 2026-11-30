@@ -360,10 +360,10 @@ function _computeFilteredTransactions(period, sortBy = 'desc') {
 }
 
 // [v5.8.0] 格式化时间为 HH:MM
-// [v9.43.1] 时间点统一口径：24 小时制「HH点MM分」（如 21点35分）；时长仍用「小时/分钟」
+// [v9.43.2] 时间点统一口径：24 小时制 `HH:MM`（两位补零）；时长仍用「小时/分钟」
 function formatTimeHM(date) {
     const d = new Date(date);
-    return d.getHours().toString().padStart(2, '0') + '点' + d.getMinutes().toString().padStart(2, '0') + '分';
+    return d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0');
 }
 
 // [v5.8.0] 从交易描述中提取真实时长（倍率换算前）
@@ -464,7 +464,7 @@ function parseLegacySleepRange(t) {
     if (!t) return null;
     const text = String(t.description || '') + ' ' + String(t.note || '');
     if (!/睡眠|小睡|午睡/.test(text)) return null;                      // 仅限睡眠类，避免误伤普通任务
-    // [v9.43.1] 兼容两种时刻写法：旧「02:05~10:17」与新「2点05分~10点17分」
+    // [v9.44.0] 兼容两种时刻写法：旧「02:05~10:17」与新「2点05分~10点17分」
     const m = text.match(/(\d{1,2})(?::(\d{2})|点(\d{1,2})分?)\s*[~～\-—－至到]\s*(\d{1,2})(?::(\d{2})|点(\d{1,2})分?)/);
     if (!m) return null;
     const sh = +m[1], sm = (m[2] != null) ? +m[2] : (+m[3] || 0);
@@ -1370,7 +1370,7 @@ function parseTransactionDescription(transaction) {
         }
 
         // 额度内/超出分段：额度内10分×50% + 超出20分×200%
-        // [v9.43.1] 兼容旧「分」与新「分钟」两种写法
+        // [v9.44.0] 兼容旧「分」与新「分钟」两种写法
         const segmented = raw.match(/^(?:额度内|配额内)\s*(\d+)分(?:钟)?\s*[×x]\s*50%\s*\+\s*超出(?:额度|配额)?\s*(\d+)分(?:钟)?\s*[×x]\s*200%$/);
         if (segmented) {
             const within = parseInt(segmented[1], 10);
@@ -2851,12 +2851,12 @@ function renderMultiDayFlowContent(container, startDate, endDate) {
             const hoursUntil8 = 8 - hourNum;
             const spanHours = Math.min(hoursUntil8, totalHours - h);
             // 0点显示日期，其他显示00点
-            const label = hourNum === 0 ? `${hourTime.getMonth()+1}/${hourTime.getDate()}` : '00点';
+            const label = hourNum === 0 ? `${hourTime.getMonth()+1}/${hourTime.getDate()}` : '00:00';
             displayHours.push({ hour: hourNum, span: spanHours, label, time: hourTime, isNewDay: hourNum === 0 });
             h += spanHours;
         } else {
             // 8点及以后：每小时一行
-            const label = hourNum.toString().padStart(2, '0') + '点';
+            const label = hourNum.toString().padStart(2, '0') + ':00';
             displayHours.push({ hour: hourNum, span: 1, label, time: hourTime, isNewDay: false });
             h++;
         }
@@ -9046,13 +9046,16 @@ function formatTime(seconds) { if (seconds === null || isNaN(seconds)) return '0
 function formatTimeMini(seconds) { if (seconds === null || isNaN(seconds) || seconds < 0) return '0秒'; seconds = Math.round(seconds); if (seconds < 60) return `${seconds}秒`; if (seconds < 3600) return `${Math.floor(seconds / 60)}分钟`; return `${Math.floor(seconds / 3600)}小时`; }
 // [v7.13.0] 格式化时间（历史记录详情专用）：超过1小时不显示秒，确保统一体验
 function formatTimeNoSeconds(seconds) { if (seconds === null || isNaN(seconds)) return '0分钟'; if (seconds < 0) return '-' + formatTimeNoSeconds(-seconds); if (seconds === 0) return '0分钟'; seconds = Math.round(seconds); const h = Math.floor(seconds / 3600); const m = Math.floor((seconds % 3600) / 60); const parts = []; if (h > 0) parts.push(`${h}小时`); if (m > 0 || (h > 0 && m === 0)) parts.push(`${m}分钟`); else if (h === 0) parts.push(`${seconds % 60}秒`); return parts.length > 0 ? parts.join('') : '0分钟'; }
-// [v9.43.1] 饼图扇区标签为极窄位：沿用「数值+单位缩写」h/m，避免与「小时」混写
+// [v9.44.0] 饼图扇区标签为极窄位：沿用「数值+单位缩写」h/m，避免与「小时」混写
 function formatTimeForPie(seconds) { if (seconds === null || isNaN(seconds)) return '0m'; if (seconds < 0) return '-' + formatTimeForPie(-seconds); const totalMinutes = Math.round(seconds / 60); if (totalMinutes < 1) return '0m'; if (totalMinutes < 60) return `${totalMinutes}m`; const h = Math.floor(totalMinutes / 60); const m = totalMinutes % 60; return `${h}h${m > 0 ? m + 'm' : ''}`; }
 // [v9.39.1] 时间概览专用「紧凑英文单位」格式：中文「xx小时xx分」在窄屏 3 列网格里
 // 一旦多出一位（如 -8小时30分 = 7 个字）就会被 ellipsis 截断，此时改用 12h30m。
 // 例：-8小时30分 → -8h30m；1234小时30分 → 1234h30m；45分 → 45m；30秒 → 30s（不足 1 分钟才带秒）
-function formatKpiTimeCompact(seconds) {
+// [计时徽章] 可选 opts.keepSecondsUnderHour：不足 1 小时时保留秒（5m30s / 59s），有小时仍省略秒（1h30m）。
+//   默认不传 = 原行为（时间概览 KPI 等既有调用方完全不受影响）。
+function formatKpiTimeCompact(seconds, opts) {
     if (seconds === null || isNaN(seconds)) return '0m';
+    const keepSecondsUnderHour = !!(opts && opts.keepSecondsUnderHour);
     const sign = seconds < 0 ? '-' : '';
     const abs = Math.abs(Math.round(seconds));
     const h = Math.floor(abs / 3600);
@@ -9061,7 +9064,11 @@ function formatKpiTimeCompact(seconds) {
     const parts = [];
     if (h > 0) parts.push(h + 'h');
     if (m > 0) parts.push(m + 'm');
-    if (parts.length === 0) parts.push(s > 0 ? s + 's' : '0m');
+    // 默认：仅当没有任何 h/m 时才补秒；徽章模式：只要不足 1 小时就补秒
+    if (h === 0 && s > 0 && (keepSecondsUnderHour || parts.length === 0)) {
+        parts.push(s + 's');
+    }
+    if (parts.length === 0) parts.push('0m');
     return sign + parts.join('');
 }
 // [v9.39.1] 时间概览数值的「显示宽度」估算：中文记 1.0，数字/字母/负号记 0.55。
@@ -9296,6 +9303,8 @@ function updateNotificationSettingsUI() {
     
     const habitNudgeTime = document.getElementById('habitNudgeTime');
     if (habitNudgeTime) habitNudgeTime.value = notificationSettings.habitNudgeTime;
+    // [dt-wheel] 回填后同步滚轮显示
+    if (typeof __dtwRefresh === 'function') __dtwRefresh('habitNudgeTime');
     
     updateTimeBotToggleUI();
     updatePermissionStatusUI();

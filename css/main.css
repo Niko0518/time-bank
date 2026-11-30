@@ -1739,14 +1739,38 @@
         body.glass-mode .sleep-report-delta  { color: rgba(255, 255, 255, 0.92); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4); }
 
         /* [v9.41.0] 导入设备睡眠数据弹窗的底部说明 */
-        .precise-import-hint {
+        /* [v9.45.2] 导入实际睡眠：与「记录睡眠」的差值说明（仅该夜已有记录睡眠时显示） */
+        .precise-import-diff {
             margin-top: 12px;
-            padding: 9px 11px;
+            padding: 10px 12px;
             border-radius: 8px;
             background: var(--bg-secondary);
-            color: var(--text-color-light);
+        }
+        .precise-import-diff-title {
+            margin-bottom: 6px;
             font-size: 0.74rem;
-            line-height: 1.7;
+            line-height: 1.5;
+            color: var(--text-color-light);
+        }
+        .precise-import-diff-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            font-size: 0.8rem;
+            line-height: 1.9;
+            color: var(--text-color-light);
+        }
+        .precise-import-diff-row b {
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            color: var(--text-color);
+        }
+        .precise-import-diff-note {
+            margin-top: 4px;
+            font-size: 0.68rem;
+            line-height: 1.6;
+            color: var(--text-color-light);
+            opacity: 0.85;
         }
 
         /* [v5.2.0] 屏幕时间管理卡片 */
@@ -1814,7 +1838,6 @@
         /* 白名单弹窗样式 */
         #whitelistModal .modal-content { display: flex; flex-direction: column; max-height: 70vh; }
         #whitelistModal .modal-body { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
-        #whitelistModal .modal-footer { display: flex; gap: 12px; justify-content: flex-end; }
         .whitelist-modal-content { flex: 1; max-height: 40vh; overflow-y: auto; }
         .whitelist-search {
             width: 100%;
@@ -2732,8 +2755,8 @@
 
         .task-details { font-size: 0.75rem; color: var(--text-color-light); display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; overflow: hidden; min-width: 0; }
         /* [v5.1.0] 参数行单行显示，超出省略；[v5.9.0] 固定高度=徽章高度(21px)+padding(4px)，防止布局跳动 */
-        .task-parameters { font-size: 0.85rem; color: var(--text-color-light); justify-content: flex-start; padding: 2px 0; display: flex; flex-wrap: nowrap; align-items: center; overflow: hidden; gap: 6px; min-height: 25px; }
-        .task-parameters > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+        .task-parameters { font-size: 0.85rem; color: var(--text-color-light); justify-content: flex-start; padding: 2px 0; display: flex; flex-wrap: nowrap; align-items: center; overflow: hidden; gap: 6px; min-height: 25px; white-space: nowrap; }
+        .task-parameters > span { white-space: nowrap; overflow: hidden; text-overflow: clip; min-width: 0; }
         /* [v5.1.0] 分类标签使用渐变（左深右浅） */
         .task-category { color: white; padding: 2px 8px; border-radius: 10px; font-size: 0.7rem; font-weight: 500; background: var(--category-gradient, var(--color-primary)); }
         .task-completion-count { color: var(--color-neutral); font-weight: 500; font-size: 0.7rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 8em; display: inline-block; }
@@ -3269,7 +3292,6 @@
         #timeBotConfigModal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.5); z-index: 2000; display: flex; align-items: center; justify-content: center; opacity: 1; transition: opacity 0.25s ease; }
         #timeBotConfigModal.hidden { display: none; }
         #timeBotConfigModal .modal-content { width: 90%; max-width: 520px; max-height: 85vh; overflow-y: auto; overscroll-behavior: contain; }
-        #timeBotConfigModal .modal-footer { margin-top: var(--space-lg); display: flex; gap: var(--space-md); justify-content: flex-end; }
         #timeBotConfigModal .setting-item { padding: 12px 0; border-bottom: 1px solid var(--border-color); }
         #timeBotConfigModal .setting-item:last-child { border-bottom: none; }
         .timebot-config-preview { display: flex; justify-content: center; padding: 8px 0 16px; }
@@ -5205,9 +5227,37 @@
         .color-swatch .checkmark { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: white; font-size: 1rem; }
         .color-swatch.selected .checkmark { display: block; }
 
-        .form-buttons { display: flex; gap: var(--space-md); margin-top: var(--space-xxl); justify-content: flex-end; }
-        .form-buttons .btn { flex: 0 0 auto; white-space: nowrap; }
-        .form-buttons .btn-secondary:first-child { margin-right: auto; }
+        /* [v9.45.3] 弹窗底部按钮 · 全项目唯一规格
+           （原 .form-buttons / .modal-footer / 各内联 flex 三套写法在此收敛）
+           双按钮：各占一半、高 44、圆角 10、间距 10、取消在左、主操作在右；
+           单按钮：右对齐、auto 宽、高 44、圆角 10。 */
+        .form-buttons,
+        .modal-footer,
+        .dialog-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            justify-content: flex-end;
+            margin-top: 16px;
+        }
+        .form-buttons .btn,
+        .modal-footer .btn,
+        .dialog-actions .btn {
+            flex: 1 1 0;            /* 等分：双按钮各占一半 */
+            min-width: 0;
+            min-height: 44px;
+            padding: 10px 16px;
+            border-radius: 10px;
+            white-space: nowrap;
+        }
+        .form-buttons .btn:only-child,
+        .modal-footer .btn:only-child,
+        .dialog-actions .btn:only-child {
+            flex: 0 0 auto;         /* 单按钮：按内容宽、靠右 */
+            margin-left: auto;
+        }
+        /* 三选项及以上的动作行（如「删除方式」）：按内容宽并排，不强行等分 */
+        .dialog-actions-auto .btn { flex: 0 0 auto; }
         .btn { padding: var(--space-md); border: none; border-radius: 8px; font-size: 1rem; font-weight: 500; cursor: pointer; }
         .btn-primary { background: var(--color-primary); color: white; } .btn-secondary { background: var(--btn-secondary-bg); color: var(--btn-secondary-text); } .btn-danger { background: var(--color-negative); color: white; }
         /* [v5.4.0] 仅桌面端启用 hover，移动端用 active */
@@ -5368,7 +5418,6 @@
         #cardManagerModal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.5); z-index: 2000; display: flex; align-items: center; justify-content: center; opacity: 1; transition: opacity 0.25s ease; }
         #cardManagerModal.hidden { display: none; }
         #cardManagerModal .modal-content { background: var(--input-bg); border-radius: 15px; width: 90%; max-width: 400px; max-height: 80vh; overflow-y: auto; padding: var(--space-xl); overscroll-behavior: contain; }
-        #cardManagerModal .modal-footer { margin-top: var(--space-lg); display: flex; gap: var(--space-md); justify-content: flex-end; }
         .card-manager-hint { font-size: 0.85rem; color: var(--text-color-light); text-align: center; margin-bottom: var(--space-lg); }
         .card-manager-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: var(--space-md); position: relative; -webkit-touch-callout: none; }
         .card-manager-item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--btn-secondary-bg); border-radius: 10px; cursor: grab; user-select: none; position: relative; z-index: 1; -webkit-touch-callout: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; transition: transform 0.3s cubic-bezier(0.34, 1.2, 0.64, 1), box-shadow 0.2s ease, background 0.2s ease, opacity 0.2s ease; }
@@ -5571,12 +5620,10 @@
         #widgetSelectorModal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.5); z-index: 2000; display: flex; align-items: center; justify-content: center; opacity: 1; transition: opacity 0.25s ease; }
         #widgetSelectorModal.hidden { display: none; }
         #widgetSelectorModal .modal-content { background: var(--input-bg); border-radius: 15px; width: 90%; max-width: 420px; max-height: 85vh; overflow-y: auto; padding: var(--space-xl); overscroll-behavior: contain; }
-        #widgetSelectorModal .modal-footer { margin-top: var(--space-lg); display: flex; gap: var(--space-md); justify-content: flex-end; }
 
         #recommendWeightModal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.5); z-index: 2000; display: flex; align-items: center; justify-content: center; opacity: 1; transition: opacity 0.25s ease; }
         #recommendWeightModal.hidden { display: none; }
         #recommendWeightModal .modal-content { background: var(--input-bg); border-radius: 15px; width: 90%; max-width: 420px; max-height: 85vh; overflow-y: auto; padding: var(--space-xl); overscroll-behavior: contain; }
-        #recommendWeightModal .modal-footer { margin-top: var(--space-lg); display: flex; gap: var(--space-md); justify-content: flex-end; }
         .widget-selector-hint { font-size: 0.85rem; color: var(--text-color-light); text-align: center; margin-bottom: var(--space-lg); }
         .widget-selector-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: var(--space-md); }
         .widget-preview-item { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; background: var(--btn-secondary-bg); border-radius: 12px; cursor: pointer; transition: all 0.2s ease; border: 2px solid transparent; }
@@ -5656,9 +5703,6 @@
         .sleep-settings-modal .setting-row .controls input[type="number"],
         .sleep-settings-modal .setting-row .controls input[type="time"] {
             width: auto; min-width: 50px; text-align: center;
-        }
-        .sleep-settings-modal .modal-footer {
-            margin-top: var(--space-lg); display: flex; gap: var(--space-md); justify-content: flex-end;
         }
         /* 玻璃模式适配 - 小睡/夜间设置弹窗
            [v9.39.0] 归 L3 浮层：保留「深色实底」特色（此弹窗整体为深色主题），
@@ -6089,6 +6133,447 @@
             background: rgba(244, 67, 54, 0.1);
         }
 
+        /* 补录弹窗：任务摘要 → 日期 → 时段 → 操作。仅重排视觉结构，滚轮规格沿用原实现。 */
+        #backdateModal .bd-modal-content {
+            width: 92%;
+            max-width: 420px;
+            max-height: 88vh;
+            padding: 20px;
+        }
+        #backdateModal .bd-modal-header {
+            align-items: flex-start;
+            margin-bottom: 16px;
+        }
+        .bd-heading { min-width: 0; }
+        .bd-subtitle {
+            margin-top: 4px;
+            font-size: 0.72rem;
+            line-height: 1.4;
+            color: var(--text-color-light);
+        }
+        #backdateModal .bd-modal-header .close-btn {
+            flex: 0 0 32px;
+            width: 32px;
+            height: 32px;
+            margin: -4px -6px 0 12px;
+            border-radius: 50%;
+        }
+        .bd-task-summary {
+            margin-bottom: 12px;
+            padding: 12px 14px;
+            border: 1px solid rgba(var(--color-primary-rgb), 0.12);
+            border-radius: 14px;
+            background: linear-gradient(135deg, rgba(var(--color-primary-rgb), 0.10), rgba(var(--color-primary-rgb), 0.04));
+        }
+        .bd-task-label {
+            display: block;
+            margin-bottom: 4px;
+            font-size: 0.68rem;
+            font-weight: 600;
+            line-height: 1.3;
+            color: var(--color-primary);
+        }
+        .bd-task-name {
+            margin: 0;
+            font-size: 1.05rem;
+            font-weight: 650;
+            line-height: 1.45;
+            color: var(--text-color);
+            overflow-wrap: anywhere;
+        }
+        .bd-card {
+            padding: 13px 14px 14px;
+            border: 1px solid rgba(var(--color-primary-rgb), 0.10);
+            border-radius: 14px;
+            background: var(--btn-secondary-bg);
+        }
+        .bd-card + .bd-card { margin-top: 10px; }
+        .bd-card-title {
+            margin-bottom: 6px;
+            font-size: 0.76rem;
+            font-weight: 650;
+            line-height: 1.4;
+            letter-spacing: 0.02em;
+            color: var(--text-color);
+        }
+        .bd-section-head {
+            display: flex;
+            align-items: center;
+            min-height: 20px;
+            margin-bottom: 8px;
+        }
+        .bd-section-head .bd-card-title { margin-bottom: 0; }
+        .bd-period-card { position: relative; }
+        .bd-link-badge {
+            position: absolute;
+            top: 13px;
+            right: 14px;
+            padding: 3px 8px;
+            border-radius: 999px;
+            background: rgba(var(--color-primary-rgb), 0.09);
+            color: var(--color-primary);
+            font-size: 0.62rem;
+            font-weight: 600;
+            line-height: 1.3;
+            white-space: nowrap;
+            pointer-events: none;
+        }
+        .bd-date-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            column-gap: 8px;
+            align-items: baseline;
+            min-width: 0;
+        }
+        .bd-date-field {
+            width: auto;
+            justify-content: center;
+            align-items: baseline;
+            gap: 4px;
+            min-width: 0;
+        }
+        .bd-unit {
+            flex: 0 0 auto;
+            padding: 0;
+            font-size: 0.70rem;
+            line-height: 1.3;
+            color: var(--text-color-light);
+            white-space: nowrap;
+        }
+        .bd-duration-block { padding-top: 2px; }
+        .bd-block-title {
+            font-size: 0.70rem;
+            font-weight: 500;
+            line-height: 1.4;
+            text-align: center;
+            color: var(--text-color-light);
+        }
+        .bd-dur-grid {
+            display: flex;
+            align-items: baseline;
+            justify-content: center;
+            column-gap: 24px;
+            min-width: 0;
+            margin-top: 2px;
+        }
+        .bd-dur-cell {
+            display: flex;
+            align-items: baseline;
+            justify-content: center;
+            gap: 6px;
+            min-width: 0;
+        }
+        .bd-dur-cell .sdp-field {
+            flex: 0 0 auto;
+            width: auto;
+            min-width: 0;
+        }
+        .bd-sync-divider {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 3px 0 7px;
+            color: var(--text-color-light);
+            font-size: 0.60rem;
+            line-height: 1.4;
+            white-space: nowrap;
+            opacity: 0.78;
+        }
+        .bd-sync-divider::before,
+        .bd-sync-divider::after {
+            content: '';
+            flex: 1 1 0;
+            height: 1px;
+            background: var(--border-color);
+        }
+        .bd-time-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            min-width: 0;
+        }
+        .bd-time-block {
+            min-width: 0;
+            padding: 3px 0 1px;
+        }
+        .bd-time-block + .bd-time-block { border-left: 1px solid var(--border-color); }
+        .bd-time-line {
+            display: flex;
+            align-items: baseline;
+            justify-content: center;
+            min-width: 0;
+            margin-top: 2px;
+        }
+        .bd-time-line .sdp-field {
+            flex: 0 0 auto;
+            width: auto;
+            gap: 2px;
+            min-width: 0;
+        }
+        .bd-time-line .sleep-alarm-sep { flex: 0 0 12px; }
+        .bd-col-error {
+            margin-top: 4px;
+            font-size: 0.72rem;
+            line-height: 1.35;
+            text-align: center;
+        }
+        .bd-occurred {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(126px, 0.85fr);
+            align-items: center;
+            gap: 8px 12px;
+        }
+        .bd-occurred .form-label {
+            margin-bottom: 0;
+            font-size: 0.82rem;
+        }
+        .bd-occurred .form-input { padding: 9px 10px; }
+        .bd-occurred .error-message {
+            grid-column: 1 / -1;
+            margin-top: 0;
+        }
+        .bd-count-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+        }
+        .bd-count-row .form-label {
+            margin-bottom: 0;
+            font-size: 0.86rem;
+        }
+        #backdateModal .bd-count-row .input-group { margin-bottom: 0; }
+        #backdateModal .bd-count-row .form-input {
+            width: 88px;
+            padding: 8px 10px;
+            text-align: center;
+        }
+        #backdateModal .bd-form-buttons {
+            display: grid;
+            /* [v9.45.3] 与全项目双按钮基准一致：各占一半（原 0.85 : 1.15） */
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            gap: 10px;
+            margin-top: 14px;
+        }
+        #backdateModal .bd-form-buttons .btn {
+            width: 100%;
+            min-height: 44px;
+            padding: 10px 16px;
+            border-radius: 10px;
+        }
+
+        /* 数字两侧竖线：保留既有尺寸、颜色与开合动效，仅由外层布局改变位置。
+           [v9.45.2] 同一套规格同时用于睡眠卡片「补录 / 导入实际睡眠」两个弹窗的滚轮。 */
+        #backdateModal .sdp-box,
+        #manualSleepModal .sdp-box,
+        #preciseImportModal .sdp-box {
+            --sdp-br: rgba(33, 150, 243, 0.55);
+            --sdp-br-w: 1.5px;
+            flex: 0 0 auto;
+            width: auto;
+            min-width: 0;
+            padding: 0 6px;
+        }
+        #backdateModal .sdp-box::before,
+        #backdateModal .sdp-box::after,
+        #manualSleepModal .sdp-box::before,
+        #manualSleepModal .sdp-box::after,
+        #preciseImportModal .sdp-box::before,
+        #preciseImportModal .sdp-box::after {
+            top: 50%;
+            width: var(--sdp-br-w);
+            height: 28px;
+            margin-top: -14px;
+            border-radius: 1px;
+            background: var(--sdp-br);
+            transform: scaleY(0.4286);
+            opacity: 1;
+        }
+        #backdateModal .sdp-box::before,
+        #manualSleepModal .sdp-box::before,
+        #preciseImportModal .sdp-box::before { left: 0; }
+        #backdateModal .sdp-box::after,
+        #manualSleepModal .sdp-box::after,
+        #preciseImportModal .sdp-box::after  { right: 0; }
+        #backdateModal .sdp-box.open::before,
+        #backdateModal .sdp-box.open::after,
+        #manualSleepModal .sdp-box.open::before,
+        #manualSleepModal .sdp-box.open::after,
+        #preciseImportModal .sdp-box.open::before,
+        #preciseImportModal .sdp-box.open::after {
+            transform: scaleY(1);
+            opacity: 1;
+        }
+        #backdateModal .sdp-box.closing::before,
+        #backdateModal .sdp-box.closing::after,
+        #manualSleepModal .sdp-box.closing::before,
+        #manualSleepModal .sdp-box.closing::after,
+        #preciseImportModal .sdp-box.closing::before,
+        #preciseImportModal .sdp-box.closing::after {
+            transform: scaleY(0.4286);
+            opacity: 1;
+        }
+        #backdateModal .sdp-box .sdp-num,
+        #manualSleepModal .sdp-box .sdp-num,
+        #preciseImportModal .sdp-box .sdp-num {
+            flex: 0 0 auto;
+            width: 2ch;
+            min-width: 0;
+            margin: 0;
+            padding: 0;
+            text-align: center;
+            letter-spacing: 0;
+        }
+        #backdateModal .bd-date-field-year .sdp-box .sdp-num,
+        #manualSleepModal .bd-date-field-year .sdp-box .sdp-num,
+        #preciseImportModal .bd-date-field-year .sdp-box .sdp-num { width: 4ch; }
+
+        body.glass-mode #backdateModal .bd-task-summary,
+        body.glass-mode #backdateModal .bd-card {
+            background: rgba(255, 255, 255, 0.08);
+            border-color: rgba(255, 255, 255, 0.16);
+        }
+        body.glass-mode #backdateModal .bd-subtitle,
+        body.glass-mode #backdateModal .bd-task-label,
+        body.glass-mode #backdateModal .bd-card-title,
+        body.glass-mode #backdateModal .bd-block-title,
+        body.glass-mode #backdateModal .bd-unit,
+        body.glass-mode #backdateModal .bd-sync-divider,
+        body.glass-mode #backdateModal .bd-count-row .form-label,
+        body.glass-mode #backdateModal .bd-occurred .form-label {
+            color: rgba(255, 255, 255, 0.82);
+        }
+        body.glass-mode #backdateModal .bd-link-badge {
+            background: rgba(255, 255, 255, 0.12);
+            color: #fff;
+        }
+        body.glass-mode #backdateModal .bd-time-block + .bd-time-block {
+            border-color: rgba(255, 255, 255, 0.18);
+        }
+        body.glass-mode #backdateModal .bd-sync-divider::before,
+        body.glass-mode #backdateModal .bd-sync-divider::after {
+            background-color: rgba(255, 255, 255, 0.18);
+        }
+
+        @media (max-width: 340px) {
+            #backdateModal .bd-modal-content { padding: 16px; }
+            #backdateModal .sdp-box,
+            #manualSleepModal .sdp-box,
+            #preciseImportModal .sdp-box { padding: 0 4px; }
+            .bd-task-summary { padding: 10px 12px; }
+            .bd-card { padding: 12px 10px; }
+            .bd-link-badge { top: 12px; right: 10px; }
+            .bd-date-grid { column-gap: 2px; }
+            .bd-date-field { gap: 3px; }
+            .bd-dur-grid { column-gap: 16px; }
+            .bd-dur-cell { gap: 4px; }
+            .bd-time-line .sleep-alarm-sep { flex: 0 0 8px; }
+            .sleep-wheel-time .sleep-alarm-sep { flex: 0 0 8px; }
+            /* 窄屏只收紧档位，保证仍是一行显示 */
+            #manualSleepModal .bd-date-field,
+            #preciseImportModal .bd-date-field { gap: 2px; }
+            .bd-unit { font-size: 0.64rem; }
+            .bd-occurred {
+                grid-template-columns: minmax(0, 1fr) minmax(116px, 0.85fr);
+                column-gap: 8px;
+            }
+        }
+
+        /* [v9.45.2] 睡眠卡片「补录 / 导入实际睡眠」弹窗：日期与时刻改用同款长按数字滚轮后的排布。
+           日期与时刻统一为「居中两行」：日期三列限制在固定宽度内居中，时刻在其正下方居中，
+           两块共用同一套圆角浅底容器，避免日期铺满整行、时刻偏左的松散感。
+           竖线规格与补录弹窗完全一致（见上方 .sdp-box 规格块）。
+           强制单行：任何宽度下都不换行（宁可收紧间距），窄屏见下方 ≤340px 档位。 */
+        .sleep-wheel-block { margin-top: 2px; }
+        #manualSleepModal .bd-date-grid,
+        #preciseImportModal .bd-date-grid,
+        .sleep-wheel-time {
+            flex-wrap: nowrap;       /* 网格本就不换行，这里写死防以后改回 flex */
+            white-space: nowrap;
+        }
+        #manualSleepModal .bd-date-field,
+        #preciseImportModal .bd-date-field { white-space: nowrap; }
+        .sleep-wheel-time {
+            margin-top: 2px;
+            display: flex;
+            align-items: baseline;
+            justify-content: flex-start;
+        }
+        .sleep-wheel-time .sdp-field {
+            flex: 0 0 auto;
+            width: auto;
+            gap: 2px;
+            min-width: 0;
+            white-space: nowrap;
+        }
+        .sleep-wheel-time .sleep-alarm-sep { flex: 0 0 12px; }
+
+        /* [dt-wheel-layout] 睡眠补录 / 导入实际睡眠：日期 + 时刻重排为「居中两行」紧凑块。
+           日期不再铺满整行（限制 210px 并居中），时刻紧随其下居中；两块共用圆角浅底容器。
+           选择器带 id，优先级高于上方通用 .bd-date-grid / .sleep-wheel-time。 */
+        #manualSleepModal .sleep-wheel-block,
+        #preciseImportModal .sleep-wheel-block {
+            margin-top: 4px;
+            padding: 8px 10px 6px;
+            border-radius: 12px;
+            background: rgba(128, 128, 128, 0.08);
+            border: 1px solid rgba(128, 128, 128, 0.14);
+        }
+        #manualSleepModal .bd-date-grid,
+        #preciseImportModal .bd-date-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            width: 100%;
+            max-width: 220px;
+            margin: 0 auto;
+            column-gap: 6px;
+        }
+        #manualSleepModal .bd-date-field,
+        #preciseImportModal .bd-date-field {
+            justify-content: center;
+            gap: 3px;
+        }
+        #manualSleepModal .sleep-wheel-time,
+        #preciseImportModal .sleep-wheel-time {
+            justify-content: center;
+            margin-top: 2px;
+        }
+
+        /* [dt-wheel-inline] 睡眠补录（手动记录）/ 导入实际睡眠：日期与时刻并到同一行
+           （日期在前、时刻在后），弹窗更矮；导入弹窗差值区固定占位三行，高度恒定。 */
+        #manualSleepModal .sleep-wheel-block,
+        #preciseImportModal .sleep-wheel-block {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: nowrap;
+            gap: 10px;
+        }
+        #manualSleepModal .bd-date-grid,
+        #preciseImportModal .bd-date-grid {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex: 0 0 auto;
+            width: auto;
+            max-width: none;
+            margin: 0;
+            column-gap: 2px;
+        }
+        #manualSleepModal .sleep-wheel-time,
+        #preciseImportModal .sleep-wheel-time {
+            flex: 0 0 auto;
+            margin-top: 0;
+        }
+        /* 窄屏（≤340px）再收紧间距与内边距，保证仍是一行显示（须放在单行规则之后） */
+        @media (max-width: 340px) {
+            #manualSleepModal .sleep-wheel-block,
+            #preciseImportModal .sleep-wheel-block { gap: 6px; padding: 8px 8px 6px; }
+            #manualSleepModal .bd-date-grid,
+            #preciseImportModal .bd-date-grid { column-gap: 1px; }
+            #manualSleepModal .sleep-wheel-time .sdp-field,
+            #preciseImportModal .sleep-wheel-time .sdp-field { gap: 1px; }
+        }
+
         /* [v7.5.3] 睡眠详情弹窗样式 */
         .sleep-detail-modal {
             max-width: 380px;
@@ -6128,7 +6613,10 @@
         .sleep-bar-label {
             font-size: 0.7rem;
             color: var(--text-color);
-            min-width: 28px;
+            /* 第 4～7 天显示 MM-DD（5 字符），预留足够宽度避免挤压/截断条形图 */
+            min-width: 40px;
+            flex: 0 0 auto;
+            white-space: nowrap;
             text-align: right;
             font-weight: 500;
         }
@@ -6275,7 +6763,8 @@
         .sleep-bar-time-axis {
             display: flex;
             justify-content: space-between;
-            padding: 2px 36px 0 36px;
+            /* 与左侧标签宽度（40px）+ 行内 gap（6px）对齐，随标签加宽同步调整 */
+            padding: 2px 46px 0 46px;
             font-size: 0.55rem;
             color: var(--text-color-light);
             margin-top: 2px;
@@ -6319,57 +6808,6 @@
             background: var(--color-primary);
             color: white;
         }
-        /* 近期记录列表 */
-        .sleep-recent-list {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-        .sleep-recent-item {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 10px 12px;
-            background: var(--btn-secondary-bg);
-            border-radius: 8px;
-            cursor: pointer;
-            transition: background 0.2s;
-        }
-        .sleep-recent-item:hover {
-            background: var(--border-color);
-        }
-        .sleep-recent-item.empty {
-            cursor: default;
-        }
-        .sleep-recent-item.empty:hover {
-            background: var(--btn-secondary-bg);
-        }
-        .recent-day {
-            font-size: 0.85rem;
-            font-weight: 600;
-            color: var(--text-color);
-            min-width: 40px;
-        }
-        .recent-time {
-            flex: 1;
-            font-size: 0.85rem;
-            color: var(--text-color);
-        }
-        .recent-duration {
-            font-size: 0.8rem;
-            color: var(--text-color-light);
-        }
-        .recent-reward {
-            font-size: 0.85rem;
-            font-weight: 600;
-            min-width: 45px;
-            text-align: right;
-        }
-        .recent-empty {
-            flex: 1;
-            font-size: 0.85rem;
-            color: var(--text-color-light);
-        }
         .sleep-detail-settings {
             background: var(--btn-secondary-bg);
             border-radius: 8px;
@@ -6396,16 +6834,11 @@
         }
         /* 通透模式睡眠详情弹窗 */
         body.glass-mode .sleep-detail-settings,
-        body.glass-mode .sleep-recent-item,
         body.glass-mode .sleep-bar-container {
             background: rgba(255, 255, 255, 0.1) !important;
         }
-        body.glass-mode .sleep-recent-item:hover,
         body.glass-mode .sleep-bar-row:hover .sleep-bar-container {
             background: rgba(255, 255, 255, 0.18) !important;
-        }
-        body.glass-mode .sleep-recent-item.empty:hover {
-            background: rgba(255, 255, 255, 0.1) !important;
         }
         body.glass-mode .sleep-detail-title,
         body.glass-mode .sleep-bar-label {
@@ -6431,13 +6864,9 @@
         body.glass-mode .sleep-bar-reward.level-2 { color: #64b5f6 !important; }
         body.glass-mode .sleep-bar-reward.level-3 { color: #ffb74d !important; }
         body.glass-mode .sleep-bar-reward.level-4 { color: #e57373 !important; }
-        body.glass-mode .recent-day,
-        body.glass-mode .recent-time,
         body.glass-mode .sleep-detail-settings .setting-row {
             color: rgba(255, 255, 255, 0.9) !important;
         }
-        body.glass-mode .recent-duration,
-        body.glass-mode .recent-empty,
         body.glass-mode .sleep-detail-empty,
         body.glass-mode .sleep-detail-settings .setting-row span:first-child {
             color: rgba(255, 255, 255, 0.6) !important;
@@ -9532,7 +9961,7 @@ body.dark-mode .sdp-layer { --sdp-halo: rgba(30, 36, 46, .94); }
 body.glass-mode .sdp-layer { --sdp-halo: rgba(8, 18, 36, .50); }
 .sdp-layer[hidden] { display: none; }
 /* 轻点唤起后接管整屏指针：点数字选中、点其他位置取消；仍无任何背景/边框/遮罩 */
-.sdp-layer.sdp-live { pointer-events: auto; }
+.sdp-layer.sdp-live { pointer-events: auto; touch-action: none; overscroll-behavior: contain; -webkit-user-select: none; user-select: none; }
 .sdp-col { position: absolute; left: 0; top: 0; width: 150px; height: 0; transform-style: preserve-3d; }
 .sdp-layer .sdp-slot {
     position: absolute; left: 0; right: 0; top: -22px; height: 44px;
@@ -9559,3 +9988,215 @@ body.glass-mode .sdp-layer .sdp-slot.sel { color: #fff; }
     transition: opacity .14s, transform .18s;
 }
 .sdp-edge.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ============================================================
+   [dt-wheel] 通用「日期 / 时刻」数字滚轮
+   替换全项目原生 <input type="date|time|datetime-local">
+   视觉规格沿用补录弹窗（竖线 + 数字），仅按宿主场景调整尺寸
+   ============================================================ */
+.dtw-wheel {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.dtw-date {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 8px;
+    align-items: baseline;
+    min-width: 0;
+}
+.dtw-time {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-start;
+    min-width: 0;
+}
+.dtw-wheel:not(.dtw-compact) .dtw-time { justify-content: center; }
+.dtw-field {
+    width: auto;
+    justify-content: center;
+    align-items: baseline;
+    gap: 4px;
+    min-width: 0;
+}
+.dtw-field .sdp-box {
+    flex: 0 0 auto;
+    min-width: 2ch;
+    padding: 0 4px;
+}
+.dtw-field-year .sdp-box { min-width: 4ch; }
+.dtw-field .sdp-num { font-size: 1.05rem; }
+.dtw-unit {
+    flex: 0 0 auto;
+    font-size: 0.70rem;
+    line-height: 1.3;
+    color: var(--text-color-light);
+    white-space: nowrap;
+}
+.dtw-time .sleep-alarm-sep { flex: 0 0 12px; }
+
+/* 紧凑档：设置行 / 弹窗内联（不抢走标签空间） */
+.dtw-compact .dtw-date { column-gap: 4px; }
+.dtw-compact .dtw-field { gap: 2px; }
+.dtw-compact .dtw-field .sdp-box { height: 34px; min-width: 20px; padding: 0 2px; }
+.dtw-compact .dtw-field-year .sdp-box { min-width: 36px; }
+.dtw-compact .dtw-field .sdp-num { font-size: 0.92rem; }
+.dtw-compact .dtw-unit { font-size: 0.64rem; }
+.dtw-compact .dtw-time .sleep-alarm-sep { flex: 0 0 8px; font-size: 0.9rem; }
+
+/* 「手动记录屏幕时间」：日期滚轮独占一行，分钟输入与按钮换到下一行 */
+#manualScreenTimeDate + .dtw-wheel { flex: 1 1 100%; }
+
+body.glass-mode .sleep-settings-modal .dtw-unit,
+body.glass-mode #backdateModal .dtw-unit { color: rgba(255, 255, 255, 0.82); }
+
+
+/* ============================================================
+   [v9.44.0] 标准任务卡「开始」长按 → 本次目标时长
+   · 变形只发生在按钮内独立细线上，只用 transform / opacity
+   · 面板为独立浮层（append 到 body），不对毛玻璃卡片做缩放
+   ============================================================ */
+.task-btn.tgt-start {
+    position: relative;
+    overflow: visible;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.task-btn.tgt-start .tgt-br {
+    position: absolute;
+    top: 50%;
+    width: 1.5px;
+    height: 13px;
+    margin-top: -6.5px;
+    border-radius: 1px;
+    background: currentColor;
+    opacity: .42;
+    transform: scaleY(.46);
+    transform-origin: center;
+    transition: transform .24s cubic-bezier(.25, .8, .25, 1), opacity .18s ease;
+    pointer-events: none;
+    will-change: transform, opacity;
+}
+.task-btn.tgt-start .tgt-br.l { left: 6px; }
+.task-btn.tgt-start .tgt-br.r { right: 6px; }
+.task-btn.tgt-start.tgt-hold .tgt-br { transform: scaleY(1); opacity: .92; }
+.task-btn.tgt-start.tgt-closing .tgt-br {
+    transform: scaleY(.46);
+    opacity: .42;
+    transition-duration: .16s;
+}
+
+.tgt-panel {
+    position: fixed;
+    z-index: 2600;
+    width: 204px;
+    padding: 6px;
+    border-radius: 16px;
+    background: var(--card-bg, #fff);
+    border: 1px solid var(--border-color, rgba(17, 24, 39, .08));
+    box-shadow: 0 18px 44px rgba(17, 24, 39, .20);
+    color: var(--text-color, #1F2430);
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity .18s ease, transform .22s cubic-bezier(.25, .8, .25, 1);
+    will-change: opacity, transform;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+.tgt-panel.show { opacity: 1; transform: translateY(0); }
+.tgt-panel.tgt-outside { box-shadow: 0 10px 24px rgba(17, 24, 39, .12); }
+
+.tgt-head {
+    padding: 6px 10px 5px;
+    font-size: .64rem;
+    font-weight: 700;
+    letter-spacing: .06em;
+    color: var(--text-secondary, #7A8194);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.tgt-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    font-size: .82rem;
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--text-color, #1F2430);
+    transition: background .12s ease, color .12s ease;
+}
+.tgt-item .tgt-sub {
+    font-size: .62rem;
+    font-weight: 600;
+    color: var(--text-secondary, #7A8194);
+    opacity: .85;
+    white-space: nowrap;
+}
+.tgt-item.sel {
+    background: rgba(33, 150, 243, .14);
+    color: var(--color-primary, #2196F3);
+}
+.tgt-item.sel .tgt-sub { color: var(--color-primary, #2196F3); opacity: .8; }
+.tgt-item.is-cancel { margin-top: 2px; border-top: 1px solid var(--border-color, rgba(17, 24, 39, .08)); border-radius: 0 0 10px 10px; }
+.tgt-item.is-cancel .tgt-label { font-weight: 500; color: var(--text-secondary, #7A8194); }
+
+.tgt-wheel-wrap {
+    position: relative;
+    height: 132px;
+    margin: 2px 0 4px;
+    overflow: hidden;
+    perspective: 620px;
+}
+.tgt-wheel {
+    position: absolute;
+    left: 50%;
+    top: 66px;
+    width: 150px;
+    margin-left: -75px;
+    height: 0;
+    transform-style: preserve-3d;
+    --sdp-halo: transparent;
+}
+.tgt-wheel .sdp-slot {
+    position: absolute; left: 0; right: 0; top: -22px; height: 44px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 1.18rem; font-weight: 600; font-variant-numeric: tabular-nums;
+    color: var(--text-color);
+    will-change: transform, opacity;
+    pointer-events: none;
+    backface-visibility: hidden;
+}
+.tgt-wheel .sdp-slot.sel { color: var(--color-primary); font-weight: 800; }
+
+body.dark-mode .tgt-panel {
+    background: #1B1F27;
+    border-color: rgba(255, 255, 255, .10);
+    box-shadow: 0 20px 48px rgba(0, 0, 0, .50);
+}
+body.dark-mode .tgt-item.sel { background: rgba(100, 181, 246, .16); }
+body.glass-mode .tgt-panel {
+    background: rgba(22, 30, 48, .94);
+    border-color: rgba(255, 255, 255, .18);
+    box-shadow: 0 20px 48px rgba(0, 0, 0, .42);
+    color: #fff;
+}
+body.glass-mode .tgt-head,
+body.glass-mode .tgt-item .tgt-sub { color: rgba(255, 255, 255, .72); }
+body.glass-mode .tgt-item { color: rgba(255, 255, 255, .94); }
+body.glass-mode .tgt-item.sel { background: rgba(255, 255, 255, .16); color: #fff; }
+body.glass-mode .tgt-item.sel .tgt-sub { color: #fff; }
+body.glass-mode .tgt-wheel .sdp-slot { color: rgba(255, 255, 255, .94); }
+body.glass-mode .tgt-wheel .sdp-slot.sel { color: #fff; }
+

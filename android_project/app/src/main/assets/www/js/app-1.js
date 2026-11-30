@@ -5222,6 +5222,9 @@ const DAL = {
                         console.log('📡 [DAL] Transaction 变更:', snapshot.type);
                         // [v9.34.2] 回推去重：跟踪本次 snapshot 是否产生实质数据变更
                         let __meaningful = false;
+                        // [v9.43.x] 睡眠变更标记：在各 dataType 分支就地打标，不再回头读 change.doc
+                        // （删除事件不带 doc，v9.38.2 已确认；集中读取会抛错或漏判）
+                        let __sleepChanged = false;
                         for (const change of snapshot.docChanges) {
                             // [v9.38.2] 删除事件不带 doc（云端 Doc="{}" → undefined），此处兜底为空对象避免抛错
                             const doc = change.doc || {};
@@ -5265,6 +5268,7 @@ const DAL = {
                                 transactions.unshift(tx);
                                 markTransactionsDirty(); // [v9.28.0-perf]
                                 __meaningful = true; // [v9.34.2]
+                                if (tx.sleepData) __sleepChanged = true; // [v9.43.x]
                                 const balanceDelta = tx.type === 'earn' ? tx.amount : -tx.amount;
                                 currentBalance += balanceDelta;
                                 // [v9.41.2] 跨设备完成通知（内部过滤系统交易/60秒新鲜度/会话去重；异常不影响同步）
@@ -5291,6 +5295,7 @@ const DAL = {
                                     const balanceDelta = tx.type === 'earn' ? tx.amount : -tx.amount;
                                     currentBalance += balanceDelta;
                                 }
+                                if (tx.sleepData) __sleepChanged = true; // [v9.43.x]
                                 if (tx.taskId && typeof rebuildHabitStreak === 'function') {
                                     const habitTask = tasks.find(t => t.id === tx.taskId && t.isHabit);
                                     if (habitTask) rebuildHabitStreak(habitTask);
@@ -5299,6 +5304,7 @@ const DAL = {
                                 // [v9.34.2] O(1) 查重（原 find O(N) 扫描）
                                 const existingTx = __getTxById(txId);
                                 if (existingTx) {
+                                    if (existingTx.sleepData) __sleepChanged = true; // [v9.43.x] 删除事件无 doc，用删除前本地对象判定
                                     const balanceDelta = existingTx.type === 'earn' ? -existingTx.amount : existingTx.amount;
                                     currentBalance += balanceDelta;
                                     transactions = transactions.filter(t => t.id !== txId);
@@ -5313,13 +5319,14 @@ const DAL = {
                             }
                         }
                         // [v10.0.0] 检测睡眠交易变更，触发睡眠UI刷新与缓存失效
-                        const hasSleepChange = snapshot.docChanges.some(c => {
-                            const d = c.doc.data || c.doc;
-                            return d.sleepData || d.data?.sleepData;
-                        });
-                        if (hasSleepChange) {
-                            if (typeof clearSleepHistoryCache === 'function') clearSleepHistoryCache();
-                            if (typeof updateSleepCard === 'function') updateSleepCard();
+                        // [v9.43.x] 改为使用循环内就地打的标记：删除事件无 doc，不能再读 c.doc.data
+                        if (__sleepChanged) {
+                            try {
+                                if (typeof clearSleepHistoryCache === 'function') clearSleepHistoryCache();
+                                if (typeof updateSleepCard === 'function') updateSleepCard();
+                            } catch (e) {
+                                console.warn('[睡眠UI] 刷新失败（不影响同步）:', e);
+                            }
                         }
 
                         // [v9.34.2] 回推去重 + 防抖：仅实质变更才排程重渲染
@@ -11495,7 +11502,7 @@ function _fillScoreBreakdownModal(bd) {
                 <div class="score-detail-row"><span>活跃天数 (${d.activeDays}/30)</span><span>${d.activeDayRatio.toFixed(3)}</span></div>
                 <div class="score-detail-row"><span>规律性 regularity (CV衍生)</span><span>${d.regularity.toFixed(3)}</span></div>
                 <div class="score-detail-row"><span>时段匹配 time_slot_match</span><span>${d.timeSlotMatch.toFixed(3)}</span></div>
-                <div class="score-detail-sub">σ=2 桶（1小时）高斯叠加，当前 ${pad2(d.currentHour)}点${pad2(d.currentMinute)}分</div>
+                <div class="score-detail-sub">σ=2 桶（1小时）高斯叠加，当前 ${pad2(d.currentHour)}:${pad2(d.currentMinute)}</div>
                 <div class="score-detail-row score-detail-final"><span>W1 = ∜(四个子分量)</span><span>${Math.pow(d.abundance * d.activeDayRatio * d.regularity * d.timeSlotMatch, 0.25).toFixed(3)}</span></div>
             `;
         } else {
@@ -13295,13 +13302,14 @@ function _makeContentGhost(el, rect, hideSelectors) {
 // [v9.30.0] 元素级共享元素过渡（PPT Morph v2）：每个共享元素独立飞行 + 交叉渐变，文字永不缩放。
 // 共享元素对：迷你卡选择器 -> 标准卡选择器（升格与降格互为反向映射）
 const MORPH_PAIRS_PROMOTE = [
-    { from: '.task-name', to: '.task-name' },
+    // [v9.xx] 标题单份飞行：去掉“源克隆淡影”，只保留目标克隆从迷你位飞向标准位
+    { from: '.task-name', to: '.task-name', single: true },
     { from: '.mini-category-label', to: '.task-category' },
     // 按钮专用 flyGrow：飞行至操作行底部中心的过程中就开始放大（用户否决 exit 淡出方案）
     { from: '.mini-actions-inline .task-btn', to: '.task-actions .task-btn:first-child', mode: 'flyGrow' }
 ];
 const MORPH_PAIRS_DEMOTE = [
-    { from: '.task-name', to: '.task-name' },
+    { from: '.task-name', to: '.task-name', single: true },
     { from: '.task-category', to: '.mini-category-label' },
     { from: '.task-actions .task-btn:first-child', to: '.mini-actions-inline .task-btn', mode: 'flyGrow' }
 ];
@@ -13434,23 +13442,38 @@ function _flyMorphParts(partMap, pairs, toCard, dur, ease, outClean) {
         }
         const dx = (tRect.left + tRect.width / 2) - (src.left + src.width / 2);
         const dy = (tRect.top + tRect.height / 2) - (src.top + src.height / 2);
-        // 源克隆：沿路径飞并淡出（轻微放大朝目标尺寸，上限 1.3 倍）
-        const fc = src.el.cloneNode(true);
-        _placeFlightClone(fc, src);
-        const s1 = Math.max(1, Math.min(1.3, tRect.height / (src.height || 1)));
-        fc.animate([
-            { transform: 'translate(0, 0) scale(1)', opacity: 1 },
-            { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${s1.toFixed(3)})`, opacity: 0 }
-        ], { duration: dur, easing: ease, fill: 'forwards' });
-        // 目标克隆：位于目标位，从源偏移处（轻微缩小朝源尺寸，下限 0.7 倍）飞回并淡入
+        let fc = null;
+        if (!p.single) {
+            // 源克隆：沿路径飞并淡出（轻微放大朝目标尺寸，上限 1.3 倍）
+            fc = src.el.cloneNode(true);
+            _placeFlightClone(fc, src);
+            const s1 = Math.max(1, Math.min(1.3, tRect.height / (src.height || 1)));
+            fc.animate([
+                { transform: 'translate(0, 0) scale(1)', opacity: 1 },
+                { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${s1.toFixed(3)})`, opacity: 0 }
+            ], { duration: dur, easing: ease, fill: 'forwards' });
+        }
+        // 目标克隆：位于目标位，从源偏移处（轻微缩小朝源尺寸，下限 0.7 倍）飞回
         const tc = t.cloneNode(true);
         _placeFlightClone(tc, tRect);
         const s0 = Math.max(0.7, Math.min(1, src.height / (tRect.height || 1)));
-        tc.animate([
-            { transform: `translate(${(-dx).toFixed(1)}px, ${(-dy).toFixed(1)}px) scale(${s0.toFixed(3)})`, opacity: 0 },
-            { transform: 'translate(0, 0) scale(1)', opacity: 1 }
-        ], { duration: dur, easing: ease, fill: 'forwards' });
-        if (outClean) outClean.push(() => { fc.remove(); tc.remove(); });
+        if (p.single) {
+            // [v9.xx] 单份标题：只保留目标克隆并全程可见 → 删除“先移动的淡影”，无重影/无颜色跳变
+            _copyVisualStyles(tc, t); // 克隆脱离 .task-card.glass 祖先，补回白色文字
+            const startTransform = `translate(${(-dx).toFixed(1)}px, ${(-dy).toFixed(1)}px) scale(${s0.toFixed(3)})`;
+            tc.style.transform = startTransform;
+            tc.style.opacity = '1';
+            tc.animate([
+                { transform: startTransform, opacity: 1 },
+                { transform: 'translate(0, 0) scale(1)', opacity: 1 }
+            ], { duration: dur, easing: ease, fill: 'forwards' });
+        } else {
+            tc.animate([
+                { transform: `translate(${(-dx).toFixed(1)}px, ${(-dy).toFixed(1)}px) scale(${s0.toFixed(3)})`, opacity: 0 },
+                { transform: 'translate(0, 0) scale(1)', opacity: 1 }
+            ], { duration: dur, easing: ease, fill: 'forwards' });
+        }
+        if (outClean) outClean.push(() => { if (fc) fc.remove(); tc.remove(); });
     });
 }
 

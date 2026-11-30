@@ -4,7 +4,7 @@
 >
 > 用户-facing 的精简版本请见 `index.html` 关于页。
 
-## v9.43.0 (2026-11-22) — 入睡闹钟：长按数字就地滚轮（按时长 / 按时间共用一套）· 分钟步长统一 5
+## v9.43.0 (2026-11-22) — 全局长按数字滚轮（补录 / 睡眠 / 提醒 / 导出复用一套）· 长按开始设本次目标 · 时间点统一 HH:MM · 分钟步长统一 5
 
 ### A. 交互组件：单列数字滚轮（app-sleep.js · `SleepDurationWheel`）
 1. 「准备入睡」卡片的小睡/夜间闹钟，「按时长」与「按时间」的小时、分钟全部改为**长按数字就地展开**：同一根手指内完成长按→展开→滑动→松手确定，无弹窗、无遮罩、无确认按钮。
@@ -44,10 +44,39 @@
 ### I. 液态玻璃第四态下线
 20. 删除 `js/liquid-glass.js`、`liquid-glass` 主题 / 卡片风格 / 设置入口与相关分支；卡片视觉回归纯色 / 渐变 / 通透三态，`CACHE_NAME` 加 `-nolg` 后缀确保旧缓存淘汰。
 
-### J. 本轮一并入库的云端与原生改动（此前会话完成，尚未提交）
+### J. 本轮一并入库的云端与原生改动
 21. `tbMutation` 新增 `saveProfileMerge`：仅允许 `sleepSettingsShared.*` 白名单标量字段按点路径 `update`，两端同改不同项不再互相覆盖；兼容历史 `{ $set: … }` 包装体；前端 `DAL.saveProfileFields()` 对接。
 22. 睡眠增量对账补拉 `tb_profile`；Watch `init` 快照也应用睡眠状态 / 设置（断连重连后无需等下一次写入）。
 23. `AndroidManifest` 补 `ACCESS_NOTIFICATION_POLICY`（不声明则系统「勿扰访问」列表不显示本应用）；开机自启以 SharedPreferences 为唯一权威源并迁移旧 localStorage 值；`BootReceiver` 加日志与 `startActivity` 异常捕获；保活常驻通知文案中文化；TimeBot 新增总开关（关闭后不加载引擎 / 不播动画）。
+
+### K. 通用长按数字滚轮（app-sleep.js · `__dtwEnhanceAll` / app-2.js / app-auth.js / app-reports.js）
+24. 把「准备入睡」那套长按滚轮**通用化**：全局扫描页面内所有原生 `input[type=date|time|datetime-local]`（含动态创建的弹窗），长按就地展开单列滚轮；**原 input 仍是唯一取值来源**，滚轮只写值并派发 `input/change`，既有脏标记、联动、预览、校验与落库路径全部不变。程序改写值后统一走 `__dtwRefresh()` 同步显示。
+25. 覆盖面：补录任务（日期 + 开始/结束时刻，两栏同屏）、睡眠补录（入睡/起床的日期与时刻）、导入实际睡眠、睡眠计划、习惯提醒时间、导出范围起止日期。补录弹窗以「最后一次被拖动的栏位」决定提交口径（时长 / 起止），默认按时长。
+26. 甩动手感方案 B：松手后不做无限惯性，而是「速度投影目标格数 + 限距缓动」，按列类型限制最大步数；轻点展开的滚轮拖动松手只吸附、不收起，点数字才确认。
+27. 导入实际睡眠弹窗新增「入睡差 / 醒来差 / 时长差」固定三行说明（缺数据保持「—」，弹窗高度恒定），并移除「数据来源设备」输入（落库字段结构不变）。
+28. 弹窗底部按钮统一 `.modal-footer` 规格（main.css），替换各弹窗散落的内联 flex 样式。
+
+### L. 任务「本次目标时长」（app-2.js）
+29. 标准任务卡长按「开始」→ 打开本次目标面板，临时目标只写入 `runningData`，不写回任务；`getRunTargetSeconds()` 为全库唯一读取点（临时目标 > 任务级目标，都没有则正计时）。
+30. 临时目标只影响进度、徽章、达标提示与闹钟，**金额与习惯计数一律不变**；离线恢复时临时目标秒数为 0，登录态由云端 `runningData` 带回。
+31. 计时徽章 `formatKpiTimeCompact(seconds, { keepSecondsUnderHour: true })`：不足 1 小时保留秒（5m30s），有小时仍省略秒；默认调用方行为不变。
+
+### M. 时间点全库统一 HH:MM（app-reports.js · app-1.js · app-auth.js · ai-brain.js · ai-service.js）
+32. `formatTimeHM()` 由「HH点MM分」改为 24 小时制 `HH:MM`（两位补零）；时长仍用「小时 / 分钟」。同步覆盖评分明细、AI prompt、时间流轴标签、演示任务名、睡眠卡片与图表。
+33. 读侧解析（`parseLegacySleepRange` / `parseTransactionDescription` / `tbParseQuantitySeconds`）继续兼容旧「点/分」与新旧时长写法，历史 4000+ 条记录反解、余额与 `checksum` 不受影响。
+
+### N. 跨设备睡眠删除与撤回（app-1.js · app-sleep.js · app-2.js）
+34. **根因**：Watch `change` 的删除事件 `change.doc` 为空，原集中读取 `c.doc.data` 的睡眠变更检测在删除时抛错/漏判，导致另一台设备删除睡眠记录后本机卡片不刷新。
+35. 修复：在 `docChanges` 各分支**就地打标** `__sleepChanged`（删除分支用删除前本地对象判定），循环后再统一失效缓存并刷新睡眠 UI；刷新异常吞掉不影响同步。
+36. 撤回睡眠记录：改为**云端删除成功后才回滚本地余额**（失败本地不动），删除错误的 `removeFromTransactionIndex(txId)` 调用；新增唯一后处理 `__afterSleepRecordRemoved` → `settleNightSleepReward` 幂等归位（调用前记录必须已从 `transactions` 移除）。
+37. 睡眠/小睡记录使用专属撤回提示（参考轨不计入余额，不再说「影响余额和任务完成次数」）；近 7 日小睡条形图点击复用夜间报告弹窗。
+
+### O. 卡片飞行动画（app-1.js）
+38. `MORPH_PAIRS_*` 的标题改为 `single: true`：去掉源克隆淡影，只保留目标克隆全程可见地从迷你位飞向标准位；`_copyVisualStyles` 补回脱离玻璃祖先丢失的白色文字，消除重影与颜色跳变。
+
+### P. 规则与项目技能
+39. `AGENTS.md` 按源码实测重写校准（目录权威源、数据模型、睡眠术语与唯一入口、Watch 铁律、CloudBase、发布流程）。
+40. 新增 `.trae/skills/timebank-data-reading`（字段地图 / 查询配方 / 已知不一致），供数据问答按真实字段作答。
 
 ## v9.42.1 (2026-11-03) — 通知治理（白名单 gate + 双开关）· 睡眠奖惩锚点算法 C · 跨设备完成通知 · 保活冷启动 FATAL 修复 · 原生四项
 
