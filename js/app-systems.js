@@ -586,7 +586,7 @@ function updateScreenTimeCategorySelectors() {
     const spendCategories = new Set();
     
     tasks.forEach(task => {
-        const isEarnType = ['reward', 'continuous', 'continuous_target'].includes(task.type);
+        const isEarnType = ['reward', 'continuous'].includes(task.type);
         if (isEarnType) {
             earnCategories.add(task.category);
         } else {

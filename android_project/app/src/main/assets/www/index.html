@@ -9,7 +9,7 @@
       Do NOT update the version number in <title> or any other place.
       The user designates the version number at the START of an update cycle.
     -->
-    <title>时间银行 - Time Bank v9.43.0</title>
+    <title>时间银行 - Time Bank v9.44.0</title>
 
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231a2744'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='20' fill='white'%3E⏳%3C/text%3E%3C/svg%3E">
     <link rel="manifest" href="manifest.json">
@@ -276,7 +276,7 @@
         <div class="header">
             <h1>时间银行</h1>
         </div>
-        <div class="version-subtitle">TimeBank v9.43.0 · Time Bot 伙伴 · 气泡对话 · 背景图生图</div>
+        <div class="version-subtitle">TimeBank v9.44.0 · Time Bot 伙伴 · 气泡对话 · 背景图生图</div>
 
         <div class="main-container">
 
@@ -2033,7 +2033,7 @@
                     <div class="about-container" style="padding: 16px 0 8px; line-height: 1.5;">
                         <div class="about-header" style="text-align: center; margin-bottom: 20px; padding-top: 12px;">
                             <div style="font-size: 1.25rem; font-weight: 600; margin-bottom: 4px;">时间银行</div>
-                            <div style="font-size: 0.85rem; color: var(--text-color-light);">版本 v9.43.0</div>
+                            <div style="font-size: 0.85rem; color: var(--text-color-light);">版本 v9.44.0</div>
                         </div>
 
                         <div class="about-meta" style="font-size: 0.9rem; color: var(--text-color);">
@@ -2092,6 +2092,15 @@
                 <!-- 版本更新日志 -->
                 <details>
 <summary>版本更新日志</summary>
+                    <div class="version-history-item">
+                        <p><strong>版本 v9.44.0 (2026-11-30)</strong> 🧩 <b>任务模型更清晰：四种基础类型 + 获得/消费归类</b></p>
+                        <ul>
+                            <li><strong>[Core]</strong> 🗂️ <b>任务类型收敛为四种</b>：计次获得、计时获得、计次消费、计时消费；「任务」作为所有类型的统称，类型选择按「获得任务 / 消费任务」两组呈现，更好找、更好理解。</li>
+                            <li><strong>[Feat]</strong> 🎯 <b>计时获得可以「设置目标」</b>：开启后可填写目标时长与达标奖励，达到目标再获得额外奖励；原来的「达标任务」会一次性转换为计时获得并保留目标，无需手动重建。</li>
+                            <li><strong>[UX]</strong> 👆 <b>长按「开始」设本次目标保持不变</b>：临时目标仍只影响进度、徽章、提示和闹钟，不改变奖励与习惯计数。</li>
+                            <li><strong>[Core]</strong> 🔄 <b>数据已安全迁移</b>：升级前先完整备份，再统一转换任务数据；迁移完成后请把所有设备一次性更新到本版本再使用。</li>
+                        </ul>
+                    </div>
                     <div class="version-history-item">
                         <p><strong>版本 v9.43.0 (2026-11-22)</strong> ⏰ <b>长按数字选时间：全应用统一手感</b></p>
                         <ul>
@@ -2833,35 +2842,28 @@
                 <button class="close-btn" onclick="hideTaskTypeModal()">×</button>
             </div>
             <div class="task-type-section">
-                <div class="task-type-group-label">🟢 获得时间 (Earn)</div>
+                <div class="task-type-group-label">🟢 获得任务</div>
                 <div class="task-type-option" data-value="reward" onclick="selectTaskType(this)">
                     <div class="task-type-option-icon">🎯</div>
                     <div class="task-type-option-info">
-                        <div class="task-type-option-name">按次任务</div>
+                        <div class="task-type-option-name">计次获得</div>
                         <div class="task-type-option-desc">完成一次获得固定时间</div>
                     </div>
                 </div>
                 <div class="task-type-option" data-value="continuous" onclick="selectTaskType(this)">
                     <div class="task-type-option-icon">⏱️</div>
                     <div class="task-type-option-info">
-                        <div class="task-type-option-name">计时任务</div>
+                        <div class="task-type-option-name">计时获得</div>
                         <div class="task-type-option-desc">按实际时长×倍率获得时间</div>
-                    </div>
-                </div>
-                <div class="task-type-option" data-value="continuous_target" onclick="selectTaskType(this)">
-                    <div class="task-type-option-icon">🏆</div>
-                    <div class="task-type-option-info">
-                        <div class="task-type-option-name">达标任务</div>
-                        <div class="task-type-option-desc">达到目标时长后获得额外奖励</div>
                     </div>
                 </div>
             </div>
             <div class="task-type-section">
-                <div class="task-type-group-label">🔴 消费时间 (Spend)</div>
+                <div class="task-type-group-label">🔴 消费任务</div>
                 <div class="task-type-option" data-value="instant_redeem" onclick="selectTaskType(this)">
                     <div class="task-type-option-icon">💳</div>
                     <div class="task-type-option-info">
-                        <div class="task-type-option-name">按次消费</div>
+                        <div class="task-type-option-name">计次消费</div>
                         <div class="task-type-option-desc">兑换一次消费固定时间</div>
                     </div>
                 </div>
@@ -2946,6 +2948,7 @@
                  <div class="form-group hidden" id="fixedTimeGroup"> <label class="form-label" id="fixedTimeLabel">奖励时间 (分) *</label> <input type="text" id="fixedTime" class="form-input" placeholder="例如：1800"> <div class="time-presets"> <div class="time-preset" onclick="setTimePreset('fixedTime', 15)">15分</div> <div class="time-preset" onclick="setTimePreset('fixedTime', 30)">30分</div> <div class="time-preset" onclick="setTimePreset('fixedTime', 45)">45分</div> <div class="time-preset" onclick="setTimePreset('fixedTime', 60)">60分</div> </div> <div class="error-message" id="fixedTimeError"></div> </div>
                  <div class="form-group hidden" id="consumeTimeGroup"> <label class="form-label">消费时间 (分) *</label> <input type="text" id="consumeTime" class="form-input" placeholder="例如：1800"> <div class="time-presets"> <div class="time-preset" onclick="setTimePreset('consumeTime', 15)">15分</div> <div class="time-preset" onclick="setTimePreset('consumeTime', 30)">30分</div> <div class="time-preset" onclick="setTimePreset('consumeTime', 45)">45分</div> <div class="time-preset" onclick="setTimePreset('consumeTime', 60)">60分</div> </div> <div class="error-message" id="consumeTimeError"></div> </div>
                  <div class="form-group hidden" id="multiplierGroup"> <label class="form-label">时间倍率 *</label> <input type="text" id="multiplier" class="form-input" placeholder="默认：1.0"> <div class="time-presets"> <div class="time-preset" onclick="setMultiplierPreset(0.5)">0.5</div> <div class="time-preset" onclick="setMultiplierPreset(0.75)">0.75</div> <div class="time-preset" onclick="setMultiplierPreset(1.25)">1.25</div> <div class="time-preset" onclick="setMultiplierPreset(1.5)">1.5</div> </div> <div class="error-message" id="multiplierError"></div> </div>
+                 <div class="form-group hidden" id="goalToggleContainer"> <div class="setting-item" style="padding: 0; border: none;"> <div class="setting-info"> <div class="setting-name">设置目标</div> <div class="setting-desc">达到目标时长后获得额外奖励，仅计时获得任务可用</div> </div> <div class="setting-controls"> <label class="switch"> <input type="checkbox" id="isGoalToggle" onchange="toggleGoalSettings()"> <span class="slider"></span> </label> </div> </div> </div>
                  <div class="form-group hidden" id="targetTimeGroup"> <label class="form-label">目标时长 (分) *</label> <input type="text" id="targetTime" class="form-input" placeholder="例如：3600"> <div class="time-presets"> <div class="time-preset" onclick="setTimePreset('targetTime', 30)">30分</div> <div class="time-preset" onclick="setTimePreset('targetTime', 45)">45分</div> <div class="time-preset" onclick="setTimePreset('targetTime', 60)">60分</div> <div class="time-preset" onclick="setTimePreset('targetTime', 90)">90分</div> </div> <div class="error-message" id="targetTimeError"></div> </div>
                  <div class="form-group hidden" id="bonusRewardGroup"> <label class="form-label">额外奖励 (分)</label> <input type="text" id="bonusReward" class="form-input" placeholder="例如：1800，可不填"> <div class="time-presets"> <div class="time-preset" onclick="setTimePreset('bonusReward', 15)">15分</div> <div class="time-preset" onclick="setTimePreset('bonusReward', 30)">30分</div> <div class="time-preset" onclick="setTimePreset('bonusReward', 45)">45分</div> <div class="time-preset" onclick="setTimePreset('bonusReward', 60)">60分</div> </div> <div class="error-message" id="bonusRewardError"></div> </div>
                  
@@ -3389,7 +3392,7 @@
             <div style="display: flex; flex-direction: column; gap: 12px; color: var(--text-color);">
                 <p>悬浮窗计时器让您在使用其他应用时也能随时查看任务进度，点击悬浮窗可快速切换。</p>
                 <div style="display: grid; gap: 8px;">
-                    <div><strong>⏱️ 计时模式</strong>：普通/消费任务显示正计时，达标任务显示倒计时</div>
+                    <div><strong>⏱️ 计时模式</strong>：普通/消费任务显示正计时，设置目标的计时获得任务显示倒计时</div>
                     <div><strong>📱 智能跳转</strong>：点击悬浮窗跳转到关联应用或回到时间银行</div>
                     <div><strong>📚 多任务堆叠</strong>：存在多个悬浮窗时，自动堆叠，长按可展开/再次堆叠</div>
                 </div>

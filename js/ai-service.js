@@ -256,11 +256,10 @@ const AI_ASSISTANT_SERVICE = {
     async analyzeTaskForVisual(taskInfo) {
         const { name, note, category, colorHex, type } = taskInfo;
         const typeText = {
-            'reward': '完成任务赚取时间奖励',
-            'instant_redeem': '立即兑换消耗时间',
-            'continuous': '持续计时任务',
-            'continuous_target': '持续达标任务',
-            'continuous_redeem': '持续兑换任务'
+            'reward': '计次获得任务，完成一次赚取时间奖励',
+            'instant_redeem': '计次消费任务，立即兑换消耗时间',
+            'continuous': '计时获得任务，持续计时赚取时间',
+            'continuous_redeem': '计时消费任务，持续计时消耗时间'
         }[type] || '';
 
         const prompt = `你是时间银行 app 的资深视觉设计师。请根据用户的任务信息，输出一段 80-150 字的中文视觉描述。这段描述将直接作为 AI 生图模型的 prompt，决定最终图片的内容。
@@ -1403,7 +1402,7 @@ ${JSON.stringify(taskNames)}
                         type: task.type,
                         category: task.category,
                         unit: task.unit,
-                        targetTime: task.targetTime,
+                        goal: task.goal || null,
                         multiplier: task.multiplier,
                         isHabit: task.isHabit,
                         habitType: task.habitDetails?.type,
@@ -1567,7 +1566,7 @@ ${JSON.stringify(taskNames)}
                     name: String(t.name || ''),
                     type: t.type,
                     category: String(t.category || ''),
-                    targetTime: typeof t.targetTime === 'number' ? t.targetTime : 0,
+                    goal: t.goal || null,
                     multiplier: typeof t.multiplier === 'number' ? t.multiplier : 1,
                     isHabit: !!t.isHabit,
                     habitType: t.habitDetails?.type || null,
@@ -1602,8 +1601,9 @@ ${JSON.stringify(taskNames)}
 
                     dateMap.forEach((val, date) => {
                         const targetCount = task.habitDetails?.targetCountInPeriod || 1;
-                        const isValid = task.type === 'continuous_target'
-                            ? val.amount >= (task.targetTime || 0)
+                        const goalSec = (task.goal && Number(task.goal.value)) || 0;
+                        const isValid = goalSec > 0
+                            ? val.amount >= goalSec
                             : val.count >= targetCount;
                         habitHistory.push({
                             date: date,
@@ -2027,7 +2027,8 @@ ${JSON.stringify(taskNames)}
             prompt += `【任务配置】（共 ${tasks.length} 个）\n`;
             tasks.slice(0, 30).forEach(t => {
                 const habitInfo = t.isHabit ? ` [习惯:${t.habitType || '普通'}]` : '';
-                prompt += `- ${t.name}(${t.type}, ${t.category || '未分类'})${habitInfo} 目标:${Math.round((t.targetTime || 0) / 60)}分钟\n`;
+                const goalMinutes = Math.round(((t.goal && t.goal.value) || 0) / 60);
+                prompt += `- ${t.name}(${t.type}, ${t.category || '未分类'})${habitInfo}${goalMinutes > 0 ? ` 目标:${goalMinutes}分钟` : ''}\n`;
             });
             if (tasks.length > 30) prompt += `... 还有 ${tasks.length - 30} 个任务\n`;
             prompt += `\n`;
@@ -2176,8 +2177,9 @@ function calculateHabitCompletionRate(task) {
     if (taskTxs.length === 0) return 0;
 
     const isValidCompletion = (tx) => {
-        if (task.type === 'continuous_target') {
-            return (tx.amount >= task.targetTime) || (tx.isStreakAdvancement === true);
+        const goalSec = (task.goal && Number(task.goal.value)) || 0;
+        if (goalSec > 0) {
+            return (tx.amount >= goalSec) || (tx.isStreakAdvancement === true);
         }
         return true;
     };

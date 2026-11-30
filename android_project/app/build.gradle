@@ -12,8 +12,8 @@ android {
         applicationId "com.jianglicheng.timebank"
         minSdk 24
         targetSdk 36
-        versionCode 152  // [v9.36.0]
-        versionName "9.43.0"
+        versionCode 153  // [v9.36.0]
+        versionName "9.44.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

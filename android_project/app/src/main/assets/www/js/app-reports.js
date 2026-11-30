@@ -380,7 +380,7 @@ function extractRealDurationFromTransaction(t, task) {
     // 如果解析失败，尝试通过任务倍率反推
     if (task && task.multiplier && task.multiplier > 0) {
         // 连续类任务：amount = 真实时长 × 倍率
-        if (['continuous', 'continuous_target', 'continuous_redeem'].includes(task.type)) {
+        if (['continuous', 'continuous_redeem'].includes(task.type)) {
             return Math.abs(t.amount) / task.multiplier;
         }
     }
@@ -423,7 +423,7 @@ function splitBySignificantPauses(startMs, endMs, pauseHistory, thresholdMs = SI
 // 起点推算时把**全部暂停**（含短暂停）加回，保证整体区间真实；随后按显著暂停切段。
 function getContinuousTaskSegments(t, task) {
     if (!t || !task) return null;
-    if (!['continuous', 'continuous_target', 'continuous_redeem'].includes(task.type)) return null;
+    if (!['continuous', 'continuous_redeem'].includes(task.type)) return null;
     const anchorMs = getReliableOccurredMs(t, task);
     if (anchorMs === null) return null;
 
@@ -599,7 +599,7 @@ function resolveTransactionTime(t, task) {
     // occurredAt 才代表"开始时刻"（结束 = 开始 + 时长）。历史推导的记录不适用
     // （它们的 occurredAt 就是 timestamp 占位值），故必须限定为写入端字段。
     const wroteSemantics = !!(t.timePrecision && t.occurredAt !== undefined);
-    const isDurationTask = !!(task && ['continuous', 'continuous_target', 'continuous_redeem'].includes(task.type));
+    const isDurationTask = !!(task && ['continuous', 'continuous_redeem'].includes(task.type));
     const anchorIsStart = wroteSemantics && isDurationTask && entryMode === 'backfill' && timeSource === 'user';
 
     // ---- 第三步：归属日依据（毫秒）：决定 `businessDate` 落在哪一天 ----
@@ -643,7 +643,7 @@ function resolveFlowAnchor(t, task) {
     const ms = getReliableOccurredMs(t, task);
     if (ms === null) return null;
     // 写入端已持久化的判定依据：计时类任务 + 补录 + 时刻由用户填写 → occurredAt 是**开始时刻**
-    const isDurationTask = !!(task && ['continuous', 'continuous_target', 'continuous_redeem'].includes(task.type));
+    const isDurationTask = !!(task && ['continuous', 'continuous_redeem'].includes(task.type));
     const anchorIsStart = isDurationTask && t.entryMode === 'backfill' && t.timeSource === 'user';
     return { anchorMs: ms, anchorIsStart: !!anchorIsStart };
 }
@@ -1169,7 +1169,7 @@ function parseTransactionDescription(transaction) {
     let icon = ''; // 主图标
     let warning = false; // 是否有负余额警告
     let isBackdate = false; // 是否为手动补录
-    let isTarget = false; // 是否为达标任务
+    let isTarget = false; // 是否为设置目标的任务
     let hasHabitBonus = false; // 是否包含习惯奖励
     const hasHistoricalPenaltyFlag = !!transaction?.historicalPenalty;
     const hasNegativeBalanceWarningFlag = !!transaction?.negativeBalanceWarning;
@@ -1279,7 +1279,7 @@ function parseTransactionDescription(transaction) {
     }
 
     const txTask = transaction?.taskId ? tasks.find(t => t.id === transaction.taskId) : null;
-    const isTimedTask = !!txTask && ['continuous', 'continuous_target', 'continuous_redeem'].includes(txTask.type);
+    const isTimedTask = !!txTask && ['continuous', 'continuous_redeem'].includes(txTask.type);
 
     // [v7.24.1] 统一计时详情展示：计时类任务超过1小时不显示秒
     function normalizeTimedDurationText(text) {
@@ -1471,7 +1471,7 @@ function parseTransactionDescription(transaction) {
         }
         
         // 计时类任务：显示 实际时长 × 任务倍率 (+均衡倍率)
-        if (['continuous', 'continuous_target', 'continuous_redeem'].includes(task.type)) {
+        if (['continuous', 'continuous_redeem'].includes(task.type)) {
             // [v9.15.2] 优先使用补录时记录的任务倍率，避免倍率修改后历史"被篡改"
             // 旧交易无 taskMultiplierAtCreate 字段 → 兜底到当前 task.multiplier，行为不变
             const taskMult = trans.taskMultiplierAtCreate ?? task.multiplier ?? 1;
@@ -1538,7 +1538,7 @@ function parseTransactionDescription(transaction) {
             
             // 强制重建详情（计时类任务）
             const task = transaction?.taskId ? tasks.find(t => t.id === transaction.taskId) : null;
-            if (task && ['continuous', 'continuous_target', 'continuous_redeem'].includes(task.type)) {
+            if (task && ['continuous', 'continuous_redeem'].includes(task.type)) {
                 const rebuilt = buildBackdateDetail(transaction, transType);
                 if (rebuilt) {
                     result.detail = rebuilt;
@@ -1749,7 +1749,7 @@ function parseTransactionDescription(transaction) {
         return finalizeResult({ title, detail, icon: '🔧', warning, isBackdate: false, isTarget, hasHabitBonus });
     }
     
-    // 达标任务（包含"达标奖励"）+ 可能有习惯奖励
+    // 设置目标的任务（包含"达标奖励"）+ 可能有习惯奖励
     // 例如: "完成习惯: 腿部拉伸 (30分6秒 × 1) + 15分 达标奖励"
     // 例如: "补录: 腿部拉伸 (38分 × 1) + 15分 达标奖励"
     // 例如: "完成习惯: 腿部拉伸 (30分45秒 × 1) + 15分 达标奖励 (含习惯奖励 30分) ×0.9 (均衡调整)"
@@ -1943,7 +1943,7 @@ function parseTransactionDescription(transaction) {
         // [v7.9.10] 手动补录计时类兜底：确保详情显示“实际时长 × 任务倍率 (+均衡倍率)”
         if (isBackdate && (!detail || !detail.includes('×'))) {
             const task = transaction?.taskId ? tasks.find(t => t.id === transaction.taskId) : null;
-            if (task && ['continuous', 'continuous_target'].includes(task.type)) {
+            if (task && ['continuous'].includes(task.type)) {
                 // [v9.15.2] 同 buildBackdateDetail：优先用补录时的历史倍率
                 const taskMult = transaction.taskMultiplierAtCreate ?? task.multiplier ?? 1;
                 let baseSeconds = transaction.amount;
@@ -2128,7 +2128,7 @@ function parseTransactionDescription(transaction) {
         // [v7.9.10] 手动补录计时类兜底（通用分支）
         if (isBackdate && (!detail || !detail.includes('×'))) {
             const task = transaction?.taskId ? tasks.find(t => t.id === transaction.taskId) : null;
-            if (task && ['continuous', 'continuous_target'].includes(task.type)) {
+            if (task && ['continuous'].includes(task.type)) {
                 const taskMult = task.multiplier || 1;
                 let baseSeconds = transaction.amount;
                 if (transaction.balanceAdjust && typeof transaction.balanceAdjust.originalAmount === 'number') {
@@ -3075,10 +3075,10 @@ getTarget: () => findOnboardingTaskCard(['reward'])
     },
     {
 id: 'earn-timer',
-title: '计时任务：按时长累积',
+title: '计时获得：按时长累积',
 text: '例如“专注学习/跑步”，开始计时后按实际时长累计。',
 tab: 'earn',
-getTarget: () => findOnboardingTaskCard(['continuous', 'continuous_target'])
+getTarget: () => findOnboardingTaskCard(['continuous'])
     },
     {
 id: 'spend-nav',
@@ -3101,7 +3101,7 @@ tab: 'earn'
     {
 id: 'pick-guitar-task',
 title: '🎸 一起看看这个任务',
-text: '「练吉他」是一个达标任务，让我们看看它的各项配置。任务卡左侧的色块代表分类颜色，名称旁的徽标表示任务类型。',
+text: '「练吉他」是一个开启了「设置目标」的计时获得任务，让我们看看它的各项配置。任务卡左侧的色块代表分类颜色，名称旁的徽标表示任务类型。',
 tab: 'earn',
 // [v9.17.4-hotfix4] 重写为最简化版本：ensure 中同步滚动并 find target，getTarget 仅查 DOM
 ensure: () => {
@@ -3172,8 +3172,8 @@ waitTime: 200
     },
     {
 id: 'edit-type',
-title: '任务类型：达标任务',
-text: '达标任务需要累积到设定时长才能获得额外奖励，适合需要持续专注的活动。',
+title: '任务类型：计时获得',
+text: '计时获得按实际时长获得时间；可开启「设置目标」，达到目标后再获得额外奖励。',
 // [v9.17.4] 改为精准定位 trigger；展开时圈选 trigger + options 容器
 getTarget: () => {
     const trigger = document.getElementById('taskTypeTrigger');
@@ -3204,7 +3204,7 @@ scrollIntoView: true
     {
 id: 'edit-target-bonus',
 title: '目标与奖励',
-text: '设定达标所需的累积时长，达到后一次性获得额外奖励——这是对坚持到底的激励！',
+text: '开启「设置目标」后，填写目标时长与达标奖励；达到目标一次性获得额外奖励。',
 getTarget: () => {
     const target = getVisibleElement('#targetTimeGroup');
     const bonus = getVisibleElement('#bonusRewardGroup');
@@ -3216,7 +3216,7 @@ getTarget: () => {
             getBoundingClientRect: () => getOnboardingCompositeRect([target, bonus])
         };
     }
-    return target;
+    return getVisibleElement('#goalToggleContainer');
 },
 ensure: () => openOnboardingEditTask(getOnboardingEditTaskId()),
 scrollIntoView: true
@@ -4861,7 +4861,7 @@ function getOnboardingEditTaskCard() {
     const guitarCard = findOnboardingTaskByName('练吉他');
     if (guitarCard) return guitarCard;
     // 回退到原逻辑
-    return findOnboardingHabitTaskCard(['continuous', 'continuous_target'], '#recentEarnTasks');
+    return findOnboardingHabitTaskCard(['continuous'], '#recentEarnTasks');
 }
 
 function getOnboardingSpendTaskCard() {
@@ -4998,7 +4998,7 @@ if (!modal || !modal.classList.contains('show')) {
     if (type === 'reward') {
 steps.push({
     id: 'reward-fixed',
-    title: '按次任务：设置奖励时间',
+    title: '计次获得：设置奖励时间',
     text: '完成一次即可获得固定时间，适合短任务。',
     getTarget: () => getVisibleElement('#fixedTimeGroup'),
     ensure: commonEnsureModal
@@ -5020,9 +5020,16 @@ steps.push({
     } else if (type === 'continuous') {
 steps.push({
     id: 'continuous-multiplier',
-    title: '计时任务：倍率决定收益',
+    title: '计时获得：倍率决定收益',
     text: '按实际时长 × 倍率获得时间，适合专注或运动。',
     getTarget: () => getVisibleElement('#multiplierGroup'),
+    ensure: commonEnsureModal
+});
+steps.push({
+    id: 'continuous-goal-toggle',
+    title: '可选：设置目标',
+    text: '给计时获得任务设置目标时长，达到后获得额外奖励。',
+    getTarget: () => getVisibleElement('#goalToggleContainer'),
     ensure: commonEnsureModal
 });
 steps.push({
@@ -5039,32 +5046,10 @@ steps.push({
     getTarget: () => getVisibleElement('#habitToggleContainer'),
     ensure: commonEnsureModal
 });
-    } else if (type === 'continuous_target') {
-steps.push({
-    id: 'target-time',
-    title: '达标任务：设定目标时长',
-    text: '达到目标时长后触发额外奖励。',
-    getTarget: () => getVisibleElement('#targetTimeGroup'),
-    ensure: commonEnsureModal
-});
-steps.push({
-    id: 'bonus-reward',
-    title: '达标奖励更有动力',
-    text: '可设置额外奖励，达标时一次性发放。',
-    getTarget: () => getVisibleElement('#bonusRewardGroup'),
-    ensure: commonEnsureModal
-});
-steps.push({
-    id: 'target-floating',
-    title: '悬浮窗倒计时',
-    text: '达标任务支持倒计时模式，清晰掌控剩余时长。',
-    getTarget: () => getVisibleElement('#floatingTimerToggleContainer'),
-    ensure: commonEnsureModal
-});
     } else if (type === 'instant_redeem') {
 steps.push({
     id: 'redeem-fixed',
-    title: '按次消费：设置消耗时间',
+    title: '计次消费：设置消耗时间',
     text: '一次消费固定时间，适合短时娱乐。',
     getTarget: () => getVisibleElement('#consumeTimeGroup'),
     ensure: commonEnsureModal
@@ -6235,7 +6220,7 @@ function showQuotaModeInfoModal() {
     <p style="margin-bottom: 8px;"><strong>📐 额度设置</strong></p>
     <ul style="margin-bottom: 16px; padding-left: 20px; color: var(--text-color-light);">
         <li>计时类任务：额度单位为<b>分钟</b>（如游戏每天限额60分钟）</li>
-        <li>按次类任务：额度单位为<b>次数</b>（如每天限定兑换3次）</li>
+        <li>计次类任务：额度单位为<b>次数</b>（如每天限定兑换3次）</li>
     </ul>
     
     <p style="margin-bottom: 8px;"><strong>💡 使用技巧</strong></p>
@@ -8994,10 +8979,10 @@ function showTaskCategorySelectModal() {
     initBottomSheetDrag('categorySelectModal', hideCategorySelectModal);
     title.textContent = '选择任务分类';
     const taskType = document.getElementById('taskType').value;
-    const isEarnType = ['reward', 'continuous', 'continuous_target'].includes(taskType);
+    const isEarnType = ['reward', 'continuous'].includes(taskType);
     let relevantCategories;
     if (taskType) {
-        const filteredTasks = tasks.filter(t => { const tIsEarn = ['reward', 'continuous', 'continuous_target'].includes(t.type); return isEarnType === tIsEarn; });
+        const filteredTasks = tasks.filter(t => { const tIsEarn = ['reward', 'continuous'].includes(t.type); return isEarnType === tIsEarn; });
         relevantCategories = [...new Set(filteredTasks.map(t => t.category))];
     } else {
         relevantCategories = [...new Set(tasks.map(t => t.category))];

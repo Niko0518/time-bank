@@ -132,7 +132,7 @@ const AI_BRAIN = {
             name: t.name,
             type: t.type,
             category: t.category || '未分类',
-            targetMin: Math.round((t.targetTime || 0) / 60),
+            targetMin: Math.round(((t.goal && t.goal.value) || 0) / 60),
             isHabit: !!t.isHabit,
             habitType: t.habitDetails?.type || null,
             streak: t.habitDetails?.currentStreak ?? t.currentStreak ?? 0,

@@ -729,7 +729,7 @@ const TimeBot = {
     onStop(task, totalSeconds, fromVoice) {
         if (!task) return;
         try {
-            const planSeconds = (task.type === 'continuous_target' && task.targetTime > 0) ? task.targetTime : 0;
+            const planSeconds = (task.goal && Number(task.goal.value) > 0) ? Number(task.goal.value) : 0;
             const dailyAvg = this._dailyAvgUsageSeconds();
             const isHighlight = (planSeconds > 0 && totalSeconds >= planSeconds * 0.8)
                 || (dailyAvg > 0 && totalSeconds >= dailyAvg);
