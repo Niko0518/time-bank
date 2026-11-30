@@ -12,7 +12,7 @@
 // [v9.3.1] 架构重构：悬浮窗定时器状态以原生 Service 为唯一事实来源。修复 30+ 分钟后"任务消失/计时被吞"根因
 // [v9.3.2] Bug 1 修复：stopTask/cancelTask 静默期追踪 + __onFloatingTimerAction 恢复逻辑改为"云端权威源"（修复 v9.3.1 的"任务复活"回归）
 // [v9.3.3 final] 原生层云端同步保活：CloudSyncScheduler（WorkManager 周期任务） + __onNativeCloudDelta + visibilitychange always-reconcile + JS 心跳失败上报
-const APP_VERSION = 'v9.43.0';
+const APP_VERSION = 'v9.44.0';
 
 // [v9.3.3 final] App 启动时间戳（用于"初始化中"状态窗口判定）
 // 注：声明为 const 而非 let，避免被覆盖
@@ -2452,8 +2452,8 @@ function computeHabitStreakFromTransactions(task) {
     const { period, targetCountInPeriod } = task.habitDetails;
     const targetCount = targetCountInPeriod || 1;
     // [v9.37.2] 与 app-2.js rebuildHabitStreak 完全同一口径：达标才计 1 次（详见该函数注释）
-    const targetSeconds = Number(task.targetTime) || 0;
-    const needTargetMet = (task.type === 'continuous_target') || (targetSeconds > 0);
+    const targetSeconds = (task.goal && Number(task.goal.value)) || 0;
+    const needTargetMet = !!(task.type === 'continuous' && targetSeconds > 0);
 
     const periods = new Map();
     for (const tx of earnTxs) {
@@ -3178,20 +3178,26 @@ function __dumpBootProfile() {
     }
 }
 
-// [v9.23.0] 字段缺失守护：扫描 4 类任务的必备字段
-// 9.22.0 灾难期间以下任务缺少字段：
+// [v9.44.0] 字段缺失守护：扫描四类任务的必备字段
 //   - reward → fixedTime
 //   - instant_redeem → consumeTime
-//   - continuous_target → targetTime / bonusReward
+//   - continuous + 设置目标 → goal.value / goal.bonus
 // 返回报告对象：{ totalMissing, details: [{taskId, name, type, missing}] }
 function auditTaskFields(taskList) {
     const requiredByType = {
         reward: ['fixedTime'],
-        instant_redeem: ['consumeTime'],
-        continuous_target: ['targetTime', 'bonusReward']
+        instant_redeem: ['consumeTime']
     };
     const details = [];
     for (const task of (taskList || [])) {
+        if (task.type === 'continuous' && task.goal) {
+            const g = task.goal;
+            const goalOk = typeof g.value === 'number' && !isNaN(g.value) && g.value > 0
+                && typeof g.bonus === 'number' && !isNaN(g.bonus) && g.bonus >= 0;
+            if (!goalOk) {
+                details.push({ taskId: task.id, name: task.name, type: task.type, missing: ['goal'] });
+            }
+        }
         const required = requiredByType[task.type];
         if (!required) continue;
         const missing = required.filter(field => {
@@ -4018,8 +4024,7 @@ const DAL = {
             multiplier: true,
             fixedTime: true,
             consumeTime: true,
-            targetTime: true,
-            bonusReward: true,
+            goal: true,
             isHabit: true,
             habitType: true,
             habitDetails: true,
@@ -4097,8 +4102,7 @@ const DAL = {
                 // [v9.23.0] 灾难后补齐 4 类任务的关键字段：即使 data 缺失也能从顶层读取
                 fixedTime: doc.fixedTime,
                 consumeTime: doc.consumeTime,
-                targetTime: doc.targetTime,
-                bonusReward: doc.bonusReward,
+                goal: doc.goal,
                 isHabit: doc.isHabit,
                 habitDetails: doc.habitDetails,
                 habitType: doc.habitType,
@@ -4174,6 +4178,7 @@ const DAL = {
             unit: task.unit || 'minutes',
             type: task.type,
             multiplier: task.multiplier || 1,
+            goal: task.goal || null,
             isHabit: task.isHabit || false,
             habitDetails: finalHabitDetails,
             enableFloatingTimer: task.enableFloatingTimer || false,
@@ -10460,7 +10465,7 @@ function updateRecentTasks() {
             setTimeout(() => { try { recomputeRecommendations(); } catch (e) { /* 忽略 */ } }, 1200);
         }
     }
-    const earnTasks = tasks.filter(t => ['reward', 'continuous', 'continuous_target'].includes(t.type));
+    const earnTasks = tasks.filter(t => ['reward', 'continuous'].includes(t.type));
     const spendTasks = tasks.filter(t => ['instant_redeem', 'continuous_redeem'].includes(t.type));
 
     const sortByLastUsed = (taskList, container) => {
@@ -10679,7 +10684,7 @@ function recomputeRecommendations() {
 
     _aggregateRecommendActivity(now);
 
-    const earnTasks = tasks.filter(t => ['reward', 'continuous', 'continuous_target'].includes(t.type));
+    const earnTasks = tasks.filter(t => ['reward', 'continuous'].includes(t.type));
     const spendTasks = tasks.filter(t => ['instant_redeem', 'continuous_redeem'].includes(t.type));
 
     recommendationCache.earn = _scoreAndRank(earnTasks, now, hour, weekday);
@@ -10891,7 +10896,7 @@ function _aggregateRecommendActivity(now) {
     const continuousEarnIds = new Set();
     if (Array.isArray(tasks)) {
         for (const t of tasks) {
-            if (t && (t.type === 'continuous' || t.type === 'continuous_target')) continuousEarnIds.add(t.id);
+            if (t && t.type === 'continuous') continuousEarnIds.add(t.id);
         }
     }
 
@@ -11612,7 +11617,7 @@ function toggleRecommendMode(type) {
 function _renderRecentTasksByType(type) {
     const isEarn = type === 'earn';
     const taskList = (isEarn
-        ? tasks.filter(t => ['reward', 'continuous', 'continuous_target'].includes(t.type))
+        ? tasks.filter(t => ['reward', 'continuous'].includes(t.type))
         : tasks.filter(t => ['instant_redeem', 'continuous_redeem'].includes(t.type))
     );
     const running = taskList.filter(t => runningTasks.has(t.id));
@@ -11710,7 +11715,7 @@ function updateCategoryTasks() {
         const taskIds = new Set(tasks.map(t => t.id));
         PINNED_MINI_CARDS.category.forEach(id => { if (!taskIds.has(id)) _unpinMiniCard(id, false, 'category'); });
     }
-    const earnTasks = tasks.filter(t => ['reward', 'continuous', 'continuous_target'].includes(t.type));
+    const earnTasks = tasks.filter(t => ['reward', 'continuous'].includes(t.type));
     const spendTasks = tasks.filter(t => ['instant_redeem', 'continuous_redeem'].includes(t.type));
     renderCategoryTasks('categoryEarnTasks', groupTasksByCategory(earnTasks));
     renderCategoryTasks('categorySpendTasks', groupTasksByCategory(spendTasks));
@@ -12149,7 +12154,7 @@ function showCategorySortModal(type) {
     
     // 获取当前类型的所有分类
     const taskList = tasks.filter(t => {
-        const isEarn = ['reward', 'continuous', 'continuous_target'].includes(t.type);
+        const isEarn = ['reward', 'continuous'].includes(t.type);
         return type === 'earn' ? isEarn : !isEarn;
     });
     const tasksByCategory = groupTasksByCategory(taskList);

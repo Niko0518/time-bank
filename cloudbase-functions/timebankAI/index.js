@@ -1427,7 +1427,8 @@ function buildFullAnalysisPrompt(fullData) {
     prompt += `【任务配置】（共 ${tasks.length} 个）\n`;
     tasks.slice(0, 20).forEach(t => {
       const habitInfo = t.isHabit ? ` [习惯:${t.habitType || '普通'}]` : '';
-      prompt += `- ${t.name}(${t.type}, ${t.category || '未分类'})${habitInfo} 目标:${Math.round((t.targetTime || 0) / 60)}分钟\n`;
+      const goalMinutes = Math.round((t.goal && t.goal.value ? t.goal.value : 0) / 60);
+      prompt += `- ${t.name}(${t.type}, ${t.category || '未分类'})${habitInfo}${goalMinutes > 0 ? ` 目标:${goalMinutes}分钟` : ''}\n`;
     });
     if (tasks.length > 20) prompt += `... 还有 ${tasks.length - 20} 个任务\n`;
     prompt += `\n`;

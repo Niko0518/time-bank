@@ -2294,14 +2294,14 @@ async function initDemoData() {
         { id: 'demo_4', name: '😴 早睡(23:00前)', category: '健康', type: 'reward', fixedTime: 1800, isHabit: true, habitDetails: { period: 'daily', targetCountInPeriod: 1, dailyLimit: 1, type: 'positive', streak: 0, rewards: [] } },
         
         // === 个人成长 (3个) ===
-        { id: 'demo_5', name: '🧘 冥想', category: '个人成长', type: 'continuous_target', multiplier: 1.0, targetTime: 1500, bonusReward: 300, isHabit: false },
+        { id: 'demo_5', name: '🧘 冥想', category: '个人成长', type: 'continuous', multiplier: 1.0, goal: { value: 1500, bonus: 300 }, isHabit: false },
         { id: 'demo_6', name: '📖 深度阅读', category: '个人成长', type: 'reward', fixedTime: 1200, isHabit: false },
         { id: 'demo_7', name: '💻 学习新技能', category: '个人成长', type: 'continuous', multiplier: 1.2, isHabit: false },
         
         // === 兴趣 (4个) ===
         { id: 'demo_8', name: '✍️ 写日记', category: '兴趣', type: 'continuous', multiplier: 1.0, isHabit: false },
-        { id: 'demo_9', name: '✒️ 练书法', category: '兴趣', type: 'continuous_target', multiplier: 1.0, targetTime: 600, bonusReward: 0, isHabit: true, habitDetails: { period: 'weekly', targetCountInPeriod: 3, dailyLimit: 1, type: 'positive', streak: 0, rewards: [] } },
-        { id: 'demo_10', name: '🎸 练吉他', category: '兴趣', type: 'continuous_target', multiplier: 1.0, targetTime: 1200, bonusReward: 300, isHabit: true, habitDetails: { period: 'daily', targetCountInPeriod: 1, dailyLimit: 1, type: 'positive', streak: 5, rewards: [{type: 'fixed', start: 3, value: 300}] } },
+        { id: 'demo_9', name: '✒️ 练书法', category: '兴趣', type: 'continuous', multiplier: 1.0, goal: { value: 600, bonus: 0 }, isHabit: true, habitDetails: { period: 'weekly', targetCountInPeriod: 3, dailyLimit: 1, type: 'positive', streak: 0, rewards: [] } },
+        { id: 'demo_10', name: '🎸 练吉他', category: '兴趣', type: 'continuous', multiplier: 1.0, goal: { value: 1200, bonus: 300 }, isHabit: true, habitDetails: { period: 'daily', targetCountInPeriod: 1, dailyLimit: 1, type: 'positive', streak: 5, rewards: [{type: 'fixed', start: 3, value: 300}] } },
         { id: 'demo_11', name: '🎨 绘画/手工', category: '兴趣', type: 'continuous', multiplier: 1.0, isHabit: false },
         
         // === 运动 (3个) ===
@@ -2986,7 +2986,7 @@ function repairAndMigrateData(data) { if (!data.transactions || !Array.isArray(d
 
 function renderColorSelectors(editingColor = null) { const usedColors = Array.from(categoryColors.values()); const render = (containerId, colors) => { const container = document.getElementById(containerId); container.innerHTML = colors.map(color => { const isUsed = usedColors.includes(color); const isDisabled = isUsed && color !== editingColor; const isSelected = color === currentSelectedColor; return `<div class="color-swatch ${isDisabled ? 'disabled' : ''} ${isSelected ? 'selected' : ''} ${isUsed && !isDisabled ? 'used' : ''}" style="background-color: ${color};" data-color="${color}"><span class="checkmark">✔</span></div>`; }).join(''); }; render('earnColorSelector', earnColors); render('spendColorSelector', spendColors); }
 function handleColorSelection(event) { const swatch = event.target.closest('.color-swatch'); if (!swatch || swatch.classList.contains('disabled')) return; currentSelectedColor = swatch.dataset.color; const selector = swatch.parentElement; selector.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('selected')); swatch.classList.add('selected'); }
-function getRandomAvailableColor(taskType) { const isEarn = ['reward', 'continuous', 'continuous_target'].includes(taskType); const colorPalette = isEarn ? earnColors : spendColors; const usedColors = new Set(Array.from(categoryColors.values())); const availableColors = colorPalette.filter(c => !usedColors.has(c)); if (availableColors.length > 0) { return availableColors[Math.floor(Math.random() * availableColors.length)]; } return colorPalette[Math.floor(Math.random() * colorPalette.length)]; }
+function getRandomAvailableColor(taskType) { const isEarn = ['reward', 'continuous'].includes(taskType); const colorPalette = isEarn ? earnColors : spendColors; const usedColors = new Set(Array.from(categoryColors.values())); const availableColors = colorPalette.filter(c => !usedColors.has(c)); if (availableColors.length > 0) { return availableColors[Math.floor(Math.random() * availableColors.length)]; } return colorPalette[Math.floor(Math.random() * colorPalette.length)]; }
 
 // --- Global Event Listeners ---
 // [v9.0.10 完善] 用 __safeBindAll 替代 8 处裸 getElementById().addEventListener

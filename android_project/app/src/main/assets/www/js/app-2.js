@@ -1609,7 +1609,7 @@ function renderTaskCards(taskList, options = {}) {
         }
         
         // [v5.6.0] 开启自动补录的任务禁用手动补录
-        const canBackdate = ['continuous', 'continuous_target', 'continuous_redeem', 'reward', 'instant_redeem'].includes(task.type);
+        const canBackdate = ['continuous', 'continuous_redeem', 'reward', 'instant_redeem'].includes(task.type);
         // [v5.6.0] 根据是否开启自动补录显示不同菜单项
         // [v9.36.5] 网页端无 UsageStats 采集能力，开启自动补录的任务降级为普通手动补录
         const hasAutoDetect = task.appPackage && task.autoDetect && isAutoDetectAvailable();
@@ -1655,15 +1655,19 @@ function renderTaskCards(taskList, options = {}) {
             const periodInfoToday = getHabitPeriodInfo(task, transactions, new Date());
             const targetCount = periodInfoToday.targetCount || 1; 
             const dailyLimit = task.habitDetails.dailyLimit || Infinity;
-            // [v4.8.5] 修复：达标任务仅统计真正达标的记录
+            // [v9.44.0] 设置目标的计时获得任务仅统计真正达标的记录
             const completionsToday = transactions.filter(t => {
                 const isSameTask = t.taskId === task.id;
                 const isToday = getLocalDateString(t.timestamp) === todayStr;
                 const isEarn = t.type === 'earn';
                 if (!isSameTask || !isToday || !isEarn) return false;
-                // 如果是达标任务，必须满足时长要求或有达标标记
-                if (task.type === 'continuous_target') {
-                    return t.amount >= task.targetTime;
+                // [v9.44.0] 设置目标的计时获得任务，仅统计达标记录
+                if (hasGoal(task)) {
+                    if (typeof t.targetMet === 'boolean') return t.targetMet;
+                    const raw = (typeof getRawUsageSecondsFromTransaction === 'function')
+                        ? getRawUsageSecondsFromTransaction(t)
+                        : (t.amount || 0);
+                    return raw >= task.goal.value;
                 }
                 return true;
             }).length;
@@ -1760,15 +1764,15 @@ function renderTaskCards(taskList, options = {}) {
         const __multTxt = `⚡${Number(task.multiplier) || 1}x`;
         // 临时目标不做特殊显示：与任务自带目标同样按「倍率 目标 达标奖励」呈现
         const __runTargetSec = isRunning ? getRunTargetSeconds(task, runningTask) : 0;
-        const __targetSec = __runTargetSec > 0 ? __runTargetSec : (task.type === 'continuous_target' ? (task.targetTime || 0) : 0);
+        const __targetSec = __runTargetSec > 0 ? __runTargetSec : getTaskGoalSeconds(task);
         let paramsText = '';
         // 运行中且带目标（即第三行有计时徽章）时：只显示目标一项，倍率与奖励都不显示
         if (isRunning && __runTargetSec > 0) {
             paramsText = `🎯${__fmtShort(__runTargetSec)}`;
         } else if (__targetSec > 0) {
             const __parts = [__multTxt, `🎯${__fmtShort(__targetSec)}`];
-            if (task.type === 'continuous_target' && task.bonusReward > 0) {
-                __parts.push(`🎁${__fmtShort(task.bonusReward)}`);
+            if (hasGoal(task) && task.goal.bonus > 0) {
+                __parts.push(`🎁${__fmtShort(task.goal.bonus)}`);
             }
             paramsText = __parts.join('&nbsp;&nbsp;');
         } else {
@@ -1882,7 +1886,7 @@ function toggleTaskMenu(event) {
     ];
     
     // 补录按钮 - 与旧版一致，支持按次任务/按次消费
-    const canBackdate = ['continuous', 'continuous_target', 'continuous_redeem', 'reward', 'instant_redeem'].includes(task.type);
+    const canBackdate = ['continuous', 'continuous_redeem', 'reward', 'instant_redeem'].includes(task.type);
     if (canBackdate) {
         // [v7.3.4] 修复：task.autoDetect 是布尔值，不是对象
         // [v9.36.5] 网页端降级为普通手动补录（同任务卡菜单逻辑）
@@ -1965,15 +1969,21 @@ function applyElapsedFromSource(r, sourceElapsedMs, opts) {
     return r.elapsedTime;
 }
 
+// [v9.44.0] 目标能力：仅计时获得任务可设置目标
+function hasGoal(task) {
+    return !!(task && task.type === 'continuous' && task.goal && Number(task.goal.value) > 0);
+}
+function getTaskGoalSeconds(task) {
+    return hasGoal(task) ? Math.floor(Number(task.goal.value)) : 0;
+}
 // [v9.44.0] 本次运行的目标时长（全库唯一读取点）
-// 优先级：本次运行的临时目标 > 任务级目标（仅 continuous_target）
+// 优先级：本次运行的临时目标 > 任务级目标
 // 注意：临时目标只影响进度/提示/闹钟，不参与金额与习惯计数
 function getRunTargetSeconds(task, running) {
     if (!task) return 0;
     const temp = running && running.tempTargetSeconds;
     if (temp > 0) return Math.floor(temp);
-    if (task.type === 'continuous_target' && task.targetTime > 0) return Math.floor(task.targetTime);
-    return 0;
+    return getTaskGoalSeconds(task);
 }
 
 // [v4.3.8] 修复: Habit Nudge 逻辑移至此
@@ -2063,7 +2073,7 @@ function updateRunningTimers() {
         t.isHabit &&
         t.habitDetails &&
         t.habitDetails.type !== 'abstinence' &&
-        ['reward', 'continuous', 'continuous_target'].includes(t.type) &&
+        ['reward', 'continuous'].includes(t.type) &&
         !hasHabitValidCompletionOnDate(t, transactions, todayStr)
     );
 
@@ -3096,8 +3106,8 @@ function editTask(task) {
     // [v6.4.0] 任务类型回填 - 更新触发器显示和隐藏字段
     document.getElementById('taskType').value = task.type;
     const taskTypeLabels = {
-        reward: '按次任务', continuous: '计时任务', continuous_target: '达标任务',
-        instant_redeem: '按次消费', continuous_redeem: '计时消费'
+        reward: '计次获得', continuous: '计时获得',
+        instant_redeem: '计次消费', continuous_redeem: '计时消费'
     };
     document.getElementById('taskTypeTrigger').textContent = taskTypeLabels[task.type] || '选择类型';
     
@@ -3135,7 +3145,7 @@ function editTask(task) {
         if (task.enableFloatingTimer !== undefined) {
             floatEnabled = task.enableFloatingTimer;
         } else {
-            floatEnabled = (task.type === 'continuous_target');
+            floatEnabled = hasGoal(task);
         }
         floatingTimerToggle.checked = floatEnabled;
     }
@@ -3143,8 +3153,13 @@ function editTask(task) {
     if (task.fixedTime) form.fixedTime.value = parseFloat((task.fixedTime / 60).toFixed(2)); 
     if (task.consumeTime) form.consumeTime.value = parseFloat((task.consumeTime / 60).toFixed(2)); 
     if (task.multiplier) form.multiplier.value = task.multiplier; 
-    if (task.targetTime) form.targetTime.value = parseFloat((task.targetTime / 60).toFixed(2)); 
-    if (task.bonusReward) form.bonusReward.value = parseFloat((task.bonusReward / 60).toFixed(2)); 
+    // [v9.44.0] 目标配置（仅计时获得）
+    const goalToggle = document.getElementById('isGoalToggle');
+    if (goalToggle) goalToggle.checked = hasGoal(task);
+    if (hasGoal(task)) {
+        if (form.targetTime) form.targetTime.value = parseFloat((task.goal.value / 60).toFixed(2));
+        if (form.bonusReward) form.bonusReward.value = parseFloat(((task.goal.bonus || 0) / 60).toFixed(2));
+    }
     // [v7.24.0] 编辑时根据是否有备注设置开关状态
     const hasNote = !!(task.note && task.note.trim());
     const noteToggle = document.getElementById('isTaskNoteToggle');
@@ -3314,8 +3329,8 @@ async function deleteTask() {
 }
 function updateFormForTaskType() { 
     const taskType = document.getElementById('taskType').value; 
-    const earnTypes = ['reward', 'continuous', 'continuous_target']; 
-    const isContinuous = ['continuous', 'continuous_target', 'continuous_redeem'].includes(taskType);
+    const earnTypes = ['reward', 'continuous']; 
+    const isContinuous = ['continuous', 'continuous_redeem'].includes(taskType);
     const colorSelectorContainer = document.getElementById('colorSelectorContainer'); 
     const earnColorSelector = document.getElementById('earnColorSelector'); 
     const spendColorSelector = document.getElementById('spendColorSelector'); 
@@ -3338,7 +3353,7 @@ function updateFormForTaskType() {
     
     // 3. 习惯/戒除 开关逻辑
     const habitToggle = document.getElementById('habitToggleContainer'); 
-    const canBeHabit = ['reward', 'continuous', 'continuous_target', 'instant_redeem', 'continuous_redeem'].includes(taskType);
+    const canBeHabit = ['reward', 'continuous', 'instant_redeem', 'continuous_redeem'].includes(taskType);
     
     if (canBeHabit) { 
         habitToggle.classList.remove('hidden'); 
@@ -3436,9 +3451,6 @@ function updateFormForTaskType() {
         case 'continuous': 
             document.getElementById('multiplierGroup').classList.remove('hidden'); 
             break; 
-        case 'continuous_target': 
-            ['multiplierGroup', 'targetTimeGroup', 'bonusRewardGroup'].forEach(id => document.getElementById(id).classList.remove('hidden')); 
-            break; 
         case 'instant_redeem': 
             document.getElementById('consumeTimeGroup').classList.remove('hidden'); 
             break; 
@@ -3446,6 +3458,18 @@ function updateFormForTaskType() {
             document.getElementById('multiplierGroup').classList.remove('hidden'); 
             break; 
     } 
+
+    // [v9.44.0] 目标开关仅对计时获得开放；不适用时强制关闭并隐藏设置
+    const goalToggleContainer = document.getElementById('goalToggleContainer');
+    if (goalToggleContainer) {
+        const canHaveGoal = taskType === 'continuous';
+        goalToggleContainer.classList.toggle('hidden', !canHaveGoal);
+        if (!canHaveGoal) {
+            const goalToggle = document.getElementById('isGoalToggle');
+            if (goalToggle) goalToggle.checked = false;
+        }
+        toggleGoalSettings();
+    }
     
     // 5. 动态修改时间倍率标签
     const multiplierLabel = document.querySelector('#multiplierGroup .form-label');
@@ -3467,6 +3491,22 @@ function updateFormForTaskType() {
     const bgToggleState = document.getElementById('isTaskBgToggle');
     if (bgToggleState && bgToggleState.checked) {
         document.getElementById('taskBgInputGroup').classList.remove('hidden');
+    }
+}
+// [v9.44.0] 计时获得「设置目标」开关
+function toggleGoalSettings(forceState) {
+    const isEnabled = typeof forceState === 'boolean'
+        ? forceState
+        : !!document.getElementById('isGoalToggle')?.checked;
+    const targetGroup = document.getElementById('targetTimeGroup');
+    const bonusGroup = document.getElementById('bonusRewardGroup');
+    if (targetGroup) targetGroup.classList.toggle('hidden', !isEnabled);
+    if (bonusGroup) bonusGroup.classList.toggle('hidden', !isEnabled);
+    if (!isEnabled) {
+        const targetInput = document.getElementById('targetTime');
+        const bonusInput = document.getElementById('bonusReward');
+        if (targetInput) targetInput.value = '';
+        if (bonusInput) bonusInput.value = '';
     }
 }
 // [v7.24.0] 任务备注开关切换
@@ -4433,7 +4473,28 @@ async function saveTask(event) {
     const getMultiplierOrDefault = () => { const input = document.getElementById('multiplier'); if (!input) return 1; const value = parseFloat(input.value); if (isNaN(value) || value <= 0) { return 1; } return value; };
     
     // [v4.8.2] 保存时将分钟乘以60转换为秒
-    switch (formData.type) { case 'reward': formData.fixedTime = Math.round(parseAndValidate('fixedTime', '奖励时间', true) * 60); break; case 'instant_redeem': formData.consumeTime = Math.round(parseAndValidate('consumeTime', '消费时间', true) * 60); break; case 'continuous': case 'continuous_redeem': formData.multiplier = getMultiplierOrDefault(); break; case 'continuous_target': formData.multiplier = getMultiplierOrDefault(); formData.targetTime = Math.round(parseAndValidate('targetTime', '目标时长', true) * 60); formData.bonusReward = Math.round(parseAndValidateOptional('bonusReward', '额外奖励', true) * 60); break; }
+    // [v9.44.0] 目标统一存 goal 对象；非计时获得一律清空
+    formData.goal = null;
+    switch (formData.type) {
+        case 'reward':
+            formData.fixedTime = Math.round(parseAndValidate('fixedTime', '奖励时间', true) * 60);
+            break;
+        case 'instant_redeem':
+            formData.consumeTime = Math.round(parseAndValidate('consumeTime', '消费时间', true) * 60);
+            break;
+        case 'continuous':
+            formData.multiplier = getMultiplierOrDefault();
+            if (document.getElementById('isGoalToggle')?.checked) {
+                formData.goal = {
+                    value: Math.round(parseAndValidate('targetTime', '目标时长', true) * 60),
+                    bonus: Math.round(parseAndValidateOptional('bonusReward', '额外奖励', true) * 60)
+                };
+            }
+            break;
+        case 'continuous_redeem':
+            formData.multiplier = getMultiplierOrDefault();
+            break;
+    }
     
     if (formData.isHabit) {
         // [v3.18.0] New field: targetCountInPeriod
@@ -5190,14 +5251,18 @@ return { periodStart, periodEnd, currentCount, targetCount };
 // [v7.20.3-fix] 习惯有效完成判定：按“每天至少一次”口径统一计算
 function hasHabitValidCompletionOnDate(task, transactionList, dateStr) {
     if (!task || !task.isHabit || !task.habitDetails) return false;
-    if (!['reward', 'continuous', 'continuous_target'].includes(task.type)) return false;
+    if (!['reward', 'continuous'].includes(task.type)) return false;
 
     return transactionList.some(t => {
         if (t.taskId !== task.id) return false;
         if ((t.type || (t.amount > 0 ? 'earn' : 'spend')) !== 'earn') return false;
         if (getLocalDateString(t.timestamp) !== dateStr) return false;
-        if (task.type === 'continuous_target') {
-            return t.amount >= task.targetTime;
+        if (hasGoal(task)) {
+            if (typeof t.targetMet === 'boolean') return t.targetMet;
+            const raw = (typeof getRawUsageSecondsFromTransaction === 'function')
+                ? getRawUsageSecondsFromTransaction(t)
+                : (t.amount || 0);
+            return raw >= task.goal.value;
         }
         return true;
     });
@@ -5206,7 +5271,7 @@ function hasHabitValidCompletionOnDate(task, transactionList, dateStr) {
 // [v7.20.3-fix] 周期内断签判定：从周期起始到昨天，任意一天未完成则本周期不可达成
 function hasMissedHabitDayInCurrentPeriod(task, transactionList, referenceDate = new Date()) {
     if (!task || !task.isHabit || !task.habitDetails) return false;
-    if (!['reward', 'continuous', 'continuous_target'].includes(task.type)) return false;
+    if (!['reward', 'continuous'].includes(task.type)) return false;
 
     const { periodStart } = getHabitPeriodInfo(task, transactionList, referenceDate);
     const todayStart = new Date(referenceDate);
@@ -5265,7 +5330,7 @@ async function processHabitCompletion(task, baseReward, referenceDate, descripti
         balanceAdjust: hasBalanceAdjust ? { multiplier, originalAmount: baseReward } : undefined
     };
     // [v9.37.2] 落两个字段供习惯「达标才计次」判定使用：
-    //   rawSeconds = 本次实际时长（不含倍率/奖励）；targetMet = 本次是否达标（仅达标任务/设了目标时长时才有）
+    //   rawSeconds = 本次实际时长（不含倍率/奖励）；targetMet = 本次是否达标（仅设置目标的计时获得任务才有）
     if (typeof extra.rawSeconds === 'number' && extra.rawSeconds > 0) {
         transaction.rawSeconds = Math.floor(extra.rawSeconds);
     }
@@ -5554,7 +5619,7 @@ function startTask(event, taskId, tempTargetSeconds) {
     if (task.enableFloatingTimer !== undefined) {
         enableFloatingTimer = task.enableFloatingTimer;
     } else {
-        enableFloatingTimer = (task.type === 'continuous_target');
+        enableFloatingTimer = hasGoal(task);
     }
 
     if (enableFloatingTimer && window.Android && window.Android.startFloatingTimer) {
@@ -5578,10 +5643,10 @@ function startTask(event, taskId, tempTargetSeconds) {
     if (window.Android && window.Android.scheduleAlarmWithId) {
         let duration = 0;
         
-        // [Fix] 严格根据任务类型读取时间，防止脏数据(如fixedTime:1)干扰达标任务
+        // [Fix] 严格根据任务类型读取时间，防止脏数据(如fixedTime:1)干扰设置目标的任务
         if (task.type === 'reward' || task.type === 'instant_redeem') {
             duration = task.fixedTime || task.consumeTime || 0;
-        } else if (['continuous', 'continuous_target', 'continuous_redeem'].includes(task.type)) {
+        } else if (['continuous', 'continuous_redeem'].includes(task.type)) {
             // [v9.44.0] 统一读本次运行目标（任务级目标或临时目标）；无目标则不响铃
             duration = getRunTargetSeconds(task, runningData);
         }
@@ -6324,7 +6389,7 @@ async function stopTask(taskId, fromVoice = false) {
     }
 
     if (totalSeconds > 0) {
-        if (['continuous', 'continuous_target'].includes(task.type)) {
+        if (task.type === 'continuous') {
             let baseEarnedTime = Math.floor(totalSeconds * task.multiplier);
             const hours = Math.floor(totalSeconds / 3600);
             const minutes = Math.floor((totalSeconds % 3600) / 60);
@@ -6342,11 +6407,13 @@ async function stopTask(taskId, fromVoice = false) {
                 const __tempMet = runningTask.achieved || totalSeconds >= __tempTargetSec;
                 earnedTimeDescription += ` · 临时目标${formatTime(__tempTargetSec, false).replace(/0秒$/, '').trim()} · ${__tempMet ? '达标' : '未达标'}`;
             }
-            const targetMet = task.type === 'continuous_target' && (runningTask.achieved || totalSeconds >= task.targetTime);
+            // [v9.44.0] 奖励判定只看任务级目标，临时目标不影响金额
+            const targetMet = hasGoal(task) && totalSeconds >= task.goal.value;
 
             if (targetMet) {
-                baseEarnedTime += task.bonusReward;
-                if (task.bonusReward > 0) earnedTimeDescription += ` + ${formatTime(task.bonusReward)} 达标奖励`;
+                const goalBonus = Number(task.goal.bonus) || 0;
+                baseEarnedTime += goalBonus;
+                if (goalBonus > 0) earnedTimeDescription += ` + ${formatTime(goalBonus)} 达标奖励`;
             }
 
             if (task.isHabit) {
@@ -6359,11 +6426,11 @@ async function stopTask(taskId, fromVoice = false) {
                     // [v9.37.2] 但要把「本次是否达标 / 实际时长」写进交易，供 rebuildHabitStreak 判定是否计入习惯次数
                     await processHabitCompletion(task, baseEarnedTime, stopEventTime, earnedTimeDescription, pauseHistory, {
                         rawSeconds: Math.floor(totalSeconds),
-                        targetMet: (task.type === 'continuous_target') ? !!targetMet : undefined
+                        targetMet: hasGoal(task) ? !!targetMet : undefined
                     });
                 }
             } else {
-                const isTargetNotMet = task.type === 'continuous_target' && !targetMet;
+                const isTargetNotMet = hasGoal(task) && !targetMet;
                 // [通知格式改造] 透传计时信息，通知展示 起止时刻 · 用时 · ±入账量
                 await processNormalCompletion(task, baseEarnedTime, earnedTimeDescription, stopEventTime, pauseHistory, {
                     isTargetNotMet,
@@ -6707,7 +6774,7 @@ function renderTaskActivityCalendar() {
     // 1. 聚合数据
     const dailyData = new Map();
     const isCountBased = ['reward', 'instant_redeem'].includes(task.type);
-    const isEarn = ['reward', 'continuous', 'continuous_target'].includes(task.type);
+    const isEarn = ['reward', 'continuous'].includes(task.type);
     
     taskTransactions.forEach(t => {
         const localDateStr = getLocalDateString(t.timestamp);
@@ -7326,7 +7393,7 @@ function showBackdateModal(taskId) {
     clearFormErrors();
     
     // [v4.2.0] Auto-select mode based on task type
-    const isDurationTask = ['continuous', 'continuous_target', 'continuous_redeem'].includes(task.type);
+    const isDurationTask = ['continuous', 'continuous_redeem'].includes(task.type);
     
     document.getElementById('backdateWheelMode').classList.toggle('hidden', !isDurationTask);
     document.getElementById('backdateCountMode').classList.toggle('hidden', isDurationTask);
@@ -7532,7 +7599,7 @@ async function saveBackdate(event) {
                 hasNegativeBalanceWarning = true;
             }
 
-        } else if (['continuous', 'continuous_target'].includes(task.type)) {
+        } else if (task.type === 'continuous') {
             transactionType = 'earn';
             amount = Math.floor(totalSeconds * task.multiplier);
             // [v7.9.10] 修复：超过1小时不显示秒
@@ -7545,11 +7612,12 @@ async function saveBackdate(event) {
             if (seconds > 0 && hours === 0) timeStr += `${seconds}秒`; // 有小时时不显示秒
             if (timeStr === '') timeStr = '0分钟';
             description += ` (${timeStr} × ${task.multiplier})`;
-            if (task.type === 'continuous_target' && totalSeconds >= task.targetTime && task.bonusReward > 0) {
-                amount += task.bonusReward;
-                 description += ` + ${formatTime(task.bonusReward)} 达标奖励`;
+            const backdateGoalBonus = Number(task.goal && task.goal.bonus) || 0;
+            if (hasGoal(task) && totalSeconds >= task.goal.value && backdateGoalBonus > 0) {
+                amount += backdateGoalBonus;
+                 description += ` + ${formatTime(backdateGoalBonus)} 达标奖励`;
             }
-            // [v5.7.0] 修复：continuous/continuous_target 类型的习惯任务补录也需要触发 rebuildHabitStreak
+            // [v5.7.0] 修复：continuous 类型的习惯任务补录也需要触发 rebuildHabitStreak
             if (task.isHabit) {
                 didHabitBackdate = true;
             }
@@ -7636,6 +7704,7 @@ async function saveBackdate(event) {
             historicalPenalty: hasHistoricalPenalty,
             negativeBalanceWarning: hasNegativeBalanceWarning,
             isStreakAdvancement: false, // [v4.3.0] ALWAYS false, rebuild will set it
+            targetMet: hasGoal(task) ? (totalSeconds >= task.goal.value) : undefined, // [v9.44.0] 目标能力唯一判定
             balanceAdjust: balanceAdjustInfo, // [v7.4.0] 记录均衡调整信息
             rawSeconds: rawSecondsForTx, // [v9.34.x-fix] 计时消费原始时长（undefined 时序列化自动忽略）
             // [v9.15.2] 记录创建时的任务倍率：用于历史页详情正确反推"实际时长"
@@ -7672,9 +7741,9 @@ async function saveBackdate(event) {
             task.lastUsed = Date.now();
         }
 
-        // [v7.39.3] continuous/continuous_target 习惯：添加基础交易后，触发连胜奖励检测
+        // [v7.39.3] continuous 习惯：添加基础交易后，触发连胜奖励检测
         // Read prevStreak from window flag (set by reward type block below), then clear it
-        if (transactionType === 'earn' && task.isHabit && ['continuous', 'continuous_target'].includes(task.type)) {
+        if (transactionType === 'earn' && task.isHabit && task.type === 'continuous') {
             const prevStreak = (window._pendingHabitPrevStreak !== undefined) ? window._pendingHabitPrevStreak : (task.habitDetails?.streak || 0);
             window._pendingHabitPrevStreak = undefined;
             rebuildHabitStreak(task);
@@ -7867,8 +7936,8 @@ function rebuildHabitStreak(task) {
     //   旧实现两处口径错误：
     //   ① 时长型（continuous/continuous_redeem）把「分钟数」累加后与「次数」比较 → 单位错乱，1 分钟即算达标
     //   ② 达标型用交易金额（含倍率与达标奖励）与目标时长比较 → 倍率 > 1 时，未达标也被判成达标
-    const targetSeconds = Number(task.targetTime) || 0;
-    const needTargetMet = (task.type === 'continuous_target') || (targetSeconds > 0);
+    const targetSeconds = getTaskGoalSeconds(task);
+    const needTargetMet = hasGoal(task);
 
     // 2. 按周期分组，统计每个周期是否达标
     const periods = new Map(); // Key: periodKey, Value: { count, firstTxDate, isQualified }
@@ -8036,8 +8105,8 @@ function isHabitPeriodMet(task, referenceDate = new Date()) {
     // [v9.37.2] 交易在启动阶段即全量就绪，无需再判"未全量"
 
     const targetCount = task.habitDetails.targetCountInPeriod || 1;
-    const targetSeconds = Number(task.targetTime) || 0;
-    const needTargetMet = (task.type === 'continuous_target') || (targetSeconds > 0);
+    const targetSeconds = getTaskGoalSeconds(task);
+    const needTargetMet = hasGoal(task);
 
     const { periodStart, periodEnd } = getHabitPeriodInfo(task, transactions, referenceDate);
     const periodTxs = transactions.filter(t =>

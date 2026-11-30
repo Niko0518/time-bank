@@ -310,6 +310,7 @@ exports.main = async (event, context) => {
                     unit: data.unit || 'minutes',
                     type: data.type,
                     multiplier: data.multiplier || 1,
+                    goal: data.goal || null,
                     isHabit: data.isHabit || false,
                     habitDetails: finalHabitDetails,
                     enableFloatingTimer: data.enableFloatingTimer || false,

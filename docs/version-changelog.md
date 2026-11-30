@@ -4,6 +4,28 @@
 >
 > 用户-facing 的精简版本请见 `index.html` 关于页。
 
+## v9.44.0 (2026-11-30) — 任务模型收敛为四型 · 「达标」降为计时获得的目标开关 · 一次性数据迁移
+
+### A. 类型模型与术语
+1. 五类型收敛为四型：`reward`（计次获得）/ `continuous`（计时获得）/ `instant_redeem`（计次消费）/ `continuous_redeem`（计时消费）；内部值保持不变，只改中文显示名。
+2. 新增一级归类：获得任务 / 消费任务；方向由 `type` 派生（`isEarnTask` / `isSpendTask`），不新增 `direction` 存储字段，避免双源。
+3. 删除 `continuous_target` 类型及全部代码分支；旧任务一次性迁移为 `continuous` + `goal`。
+
+### B. 目标能力（仅计时获得）
+4. 新字段 `goal: { value, bonus }`，存在即开关；`hasGoal(task)` / `getTaskGoalSeconds(task)` / `getRunTargetSeconds(task, running)` 为全库唯一判定入口。
+5. `stopTask` 的达标判定改为 `totalSeconds >= goal.value`，不再使用 `runningTask.achieved`，确保临时目标不会误发达标奖励。
+6. 长按「开始」的 `tempTargetSeconds` 语义保持不变：只影响进度、徽章、提示与闹钟；`getRunTargetSeconds` 仍为「临时目标 > 任务级目标」。
+7. 习惯计数统一为 `needTargetMet = hasGoal(task)`；旧 `continuous_target` 的「达标才计次」行为由目标能力承接。
+
+### C. 数据与云端
+8. 旧字段 `targetTime` / `bonusReward` 迁移进 `goal.value` / `goal.bonus` 后删除；缺失 `enableFloatingTimer` 的原达标任务补 `true`，保留显式 `false`。
+9. `tbMutation.saveTask` 顶层新增 `goal`，与 `data` 快照双层一致；`timebankAI` prompt 改读 `goal`。
+10. 迁移顺序：全量备份 → dry run → 云端转换 → 校验 → 所有设备更新到 v9.44.0。旧导出备份用独立脚本转换，App 内不保留旧类型兼容代码。
+
+### D. 关联同步
+11. 新手引导、任务类型帮助、演示任务、AI 任务画像、时间 Bot 计划时长、字段审计、导出说明书全部改读四型 + `goal`。
+12. Android 原生无类型分支，不需要改；悬浮窗仍由 JS 传入 duration 与达标标记。
+
 ## v9.43.0 (2026-11-22) — 全局长按数字滚轮（补录 / 睡眠 / 提醒 / 导出复用一套）· 长按开始设本次目标 · 时间点统一 HH:MM · 分钟步长统一 5
 
 ### A. 交互组件：单列数字滚轮（app-sleep.js · `SleepDurationWheel`）
