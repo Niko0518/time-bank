@@ -1163,7 +1163,7 @@ async function loadDataDictionary() {
 function tbParseQuantitySeconds(t) {
     if (typeof t.quantitySeconds === 'number') return t.quantitySeconds;
     if (typeof t.rawSeconds === 'number') return t.rawSeconds;
-    // [v9.43.1] 兼容旧「分」与新「分钟」两种写法
+    // [v9.44.0] 兼容旧「分」与新「分钟」两种写法
     const m = (t.description || '').match(/\((\d+)\s*(小时|分(?:钟)?)(?:\s*(\d+)\s*分(?:钟)?)?\)/);
     if (!m) return null;
     if (m[2] === '小时') return parseInt(m[1], 10) * 3600 + (m[3] ? parseInt(m[3], 10) * 60 : 0);
@@ -1200,6 +1200,8 @@ function showExportModal() {
         fromEl.max = todayStr;
     }
     selectExportRange('all');
+    // [dt-wheel] 回填默认日期后同步滚轮显示
+    if (typeof __dtwRefresh === 'function') { __dtwRefresh('exportRangeFrom'); __dtwRefresh('exportRangeTo'); }
     modal.classList.add('show');
 }
 
@@ -2289,7 +2291,7 @@ async function initDemoData() {
         { id: 'demo_1', name: '🏃 晨跑 5公里', category: '健康', type: 'reward', fixedTime: 2400, isHabit: true, habitDetails: { period: 'daily', targetCountInPeriod: 1, dailyLimit: 1, type: 'positive', streak: 0, rewards: [] } },
         { id: 'demo_2', name: '💧 喝水', category: '健康', type: 'reward', fixedTime: 120, isHabit: true, habitDetails: { period: 'daily', targetCountInPeriod: 8, dailyLimit: 8, type: 'positive', streak: 0, rewards: [] } },
         { id: 'demo_3', name: '🚴 骑行', category: '健康', type: 'continuous', multiplier: 1.0, isHabit: false },
-        { id: 'demo_4', name: '😴 早睡(23点前)', category: '健康', type: 'reward', fixedTime: 1800, isHabit: true, habitDetails: { period: 'daily', targetCountInPeriod: 1, dailyLimit: 1, type: 'positive', streak: 0, rewards: [] } },
+        { id: 'demo_4', name: '😴 早睡(23:00前)', category: '健康', type: 'reward', fixedTime: 1800, isHabit: true, habitDetails: { period: 'daily', targetCountInPeriod: 1, dailyLimit: 1, type: 'positive', streak: 0, rewards: [] } },
         
         // === 个人成长 (3个) ===
         { id: 'demo_5', name: '🧘 冥想', category: '个人成长', type: 'continuous_target', multiplier: 1.0, targetTime: 1500, bonusReward: 300, isHabit: false },
@@ -3359,6 +3361,8 @@ function setupAutoSync() {
 
 // 在初始化时启动监听
 document.addEventListener('DOMContentLoaded', async () => {
+    // [dt-wheel] 把页面内所有原生日期 / 时刻选择器换成同款长按数字滚轮
+    if (typeof __dtwEnhanceAll === 'function') __dtwEnhanceAll();
     await checkAndBootstrap();
     await initApp();
     if (window.Android?.getNavigationBarHeight) {

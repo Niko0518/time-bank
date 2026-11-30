@@ -2048,7 +2048,7 @@ ${JSON.stringify(taskNames)}
                 const baseMs = occMs !== null ? occMs : _ms(tx);
                 const d = new Date(baseMs);
                 const date = `${d.getMonth() + 1}-${d.getDate()}(${WEEKS[d.getDay()] || ''})`;
-                const time = occMs !== null ? `${d.getHours()}点${String(d.getMinutes()).padStart(2, '0')}分` : '--:--';
+                const time = occMs !== null ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '--:--';
                 const type = tx.type === 'earn' ? '收入' : '支出';
                 const mins = Math.round((tx.amount || 0) / 60);
                 prompt += `${date},${time},${type},${tx.taskName || ''},${mins},${tx.category || '未分类'}\n`;

@@ -229,10 +229,10 @@ const AI_BRAIN = {
         lines.push('## 一、行为轨迹（全部历史）');
         if (tr) {
             lines.push(`- 记录跨度：${tr.dayCount} 天，共 ${tr.total} 笔交易，当前连续记录 ${tr.currentStreak} 天`);
-            lines.push(`- 最活跃时段：${tr.peakHour} 点前后；最活跃星期：${tr.busiestWeek}`);
+            lines.push(`- 最活跃时段：${tr.peakHour}:00 前后；最活跃星期：${tr.busiestWeek}`);
             lines.push(`- 深夜（0-3 点）交易占比：${tr.nightRatio}%`);
             lines.push(`- 中断次数：${tr.gapCount} 次，最长中断 ${tr.longestGap} 天，平均中断 ${tr.avgGap} 天（中断后恢复速度隐含在平均中断里）`);
-            const hours = tr.hourBuckets.map((v, i) => v > 0 ? `${i}点${v}` : null).filter(Boolean).slice(0, 12);
+            const hours = tr.hourBuckets.map((v, i) => v > 0 ? `${i}:00（${v}笔）` : null).filter(Boolean).slice(0, 12);
             lines.push(`- 小时分布样本：${hours.join('，')}`);
         } else {
             lines.push('- 暂无交易数据');
@@ -517,7 +517,7 @@ ${inputsText}
             const tr = this.buildBehaviorTrace();
             lines.push('【作息/时段（内部参考）】');
             if (tr) {
-                lines.push(`- 最活跃时段：${tr.peakHour} 点前后；最活跃星期：${tr.busiestWeek}`);
+                lines.push(`- 最活跃时段：${tr.peakHour}:00 前后；最活跃星期：${tr.busiestWeek}`);
                 lines.push(`- 深夜（0-3 点）记录占比：${tr.nightRatio}%`);
                 lines.push(`- 中断：${tr.gapCount} 次，最长 ${tr.longestGap} 天，当前连续记录 ${tr.currentStreak} 天`);
             }

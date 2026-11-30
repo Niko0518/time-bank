@@ -4180,7 +4180,7 @@ function parseTimeFromDescription(description) {
 
     // 匹配时间格式：(时间 × 倍率)
     // 时间可以是: "1小时15分", "30分54秒", "2小时20分", "59分10秒" 等
-    // [v9.43.1] 兼容旧「分」与新「分钟」两种写法
+    // [v9.44.0] 兼容旧「分」与新「分钟」两种写法
     const timeMatch = description.match(/\((\d+小时)?(\d+分(?:钟)?)?(\d+秒)?\s*[×x]\s*[\d.]+\)/);
     if (!timeMatch) return null;
 

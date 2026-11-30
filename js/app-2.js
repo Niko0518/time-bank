@@ -1755,15 +1755,30 @@ function renderTaskCards(taskList, options = {}) {
         
 
         const statusRow = `<div class="task-row"><div class="task-details">${statusDetails}</div></div>`;
+        // [第三行文案统一] emoji 在数字前；时长沿用数据区紧凑英文口径（如 8h15m）
+        const __fmtShort = (sec) => (typeof formatKpiTimeCompact === 'function' ? formatKpiTimeCompact(sec) : formatTime(sec));
+        const __multTxt = `⚡${Number(task.multiplier) || 1}x`;
+        // 临时目标不做特殊显示：与任务自带目标同样按「倍率 目标 达标奖励」呈现
+        const __runTargetSec = isRunning ? getRunTargetSeconds(task, runningTask) : 0;
+        const __targetSec = __runTargetSec > 0 ? __runTargetSec : (task.type === 'continuous_target' ? (task.targetTime || 0) : 0);
         let paramsText = '';
-        switch (task.type) {
-            case 'reward': paramsText = `奖励: ${formatTime(task.fixedTime, false)}`; break;
-            case 'continuous': paramsText = `${task.multiplier}倍率`; break;
-            case 'continuous_target': paramsText = `目标${formatTime(task.targetTime, false).replace(/0秒$/, '').trim()}`; break;
-            case 'instant_redeem': paramsText = `消费: ${formatTime(task.consumeTime, false)}`; break;
-            case 'continuous_redeem': paramsText = `${task.multiplier}倍率`; break;
+        // 运行中且带目标（即第三行有计时徽章）时：只显示目标一项，倍率与奖励都不显示
+        if (isRunning && __runTargetSec > 0) {
+            paramsText = `🎯${__fmtShort(__runTargetSec)}`;
+        } else if (__targetSec > 0) {
+            const __parts = [__multTxt, `🎯${__fmtShort(__targetSec)}`];
+            if (task.type === 'continuous_target' && task.bonusReward > 0) {
+                __parts.push(`🎁${__fmtShort(task.bonusReward)}`);
+            }
+            paramsText = __parts.join('&nbsp;&nbsp;');
+        } else {
+            switch (task.type) {
+                case 'reward': paramsText = `🎁${__fmtShort(task.fixedTime)}`; break;
+                case 'instant_redeem': paramsText = `💳${__fmtShort(task.consumeTime)}`; break;
+                case 'continuous': case 'continuous_redeem': paramsText = __multTxt; break;
+            }
         }
-        let paramsRow = `<div class="task-row task-parameters">${paramsText}</div>`;
+        let paramsRow = `<div class="task-row task-parameters"><span>${paramsText}</span></div>`;
         let actionRow = '';
         let timerBadge = '';
         if (isRunning) {
@@ -1775,13 +1790,12 @@ function renderTaskCards(taskList, options = {}) {
             actionRow = `<div class="task-row task-actions">${pauseResumeBtn}<button class="task-btn secondary" onclick="cancelTask('${task.id}')">取消</button><button class="task-btn danger" onclick="stopTask('${task.id}')">结束</button></div>`;
 
                 // [v5.1.0] 运行中徽章放置在参数行，移除进度百分比
-                let timerText = `${formatTime(totalSeconds)}`; 
+                // [计时徽章] 不足 1 小时保留秒（5m30s），有小时才省略秒（1h30m）
+                let timerText = formatKpiTimeCompact(totalSeconds, { keepSecondsUnderHour: true }); 
                 let timerClass = 'task-timer-badge';
-                if (task.type === 'continuous_target') { 
-                    if (runningTask.achieved) {
-                        timerText += `·✅`; 
-                    }
-                } 
+                if (__runTargetSec > 0 && runningTask.achieved) {
+                    timerText += `✅`; 
+                }
                 const pausedBadgeBg = getPausedBadgeBg(); // [v7.20.1] 使用统一函数获取暂停徽章背景
                 const badgeBg = isPaused ? pausedBadgeBg : badgeGradient;
                 // [v9.39.1] 通透模式：不注入渐变内联样式（改由 CSS 的半透明毛玻璃胶囊接管），
@@ -1790,7 +1804,9 @@ function renderTaskCards(taskList, options = {}) {
                 timerBadge = `<span class="${timerClass}${isPaused ? ' paused' : ''}" style="${__badgeStyle}">${timerText}</span>`; 
             paramsRow = `<div class="task-row task-parameters has-timer-badge"><span>${paramsText}</span><span>${timerBadge}</span></div>`;
         
-            } else { let actionButton = ''; switch (task.type) { case 'reward': actionButton = `<button class="task-btn success solo" onclick="completeTask('${task.id}')">完成</button>`; break; case 'instant_redeem': actionButton = `<button class="task-btn danger solo" onclick="redeemTask('${task.id}')">兑换</button>`; break; default: actionButton = `<button class="task-btn primary solo" onclick="startTask(event, '${task.id}')">开始</button>`; break; } actionRow = `<div class="task-row task-actions">${actionButton}</div>`; } 
+            } else { let actionButton = ''; switch (task.type) { case 'reward': actionButton = `<button class="task-btn success solo" onclick="completeTask('${task.id}')">完成</button>`; break; case 'instant_redeem': actionButton = `<button class="task-btn danger solo" onclick="redeemTask('${task.id}')">兑换</button>`; break; default: actionButton = (task.type === 'continuous')
+                        ? `<button class="task-btn primary solo tgt-start" data-start-task="${task.id}" oncontextmenu="return false" onclick="startTask(event, '${task.id}')"><span class="tgt-br l"></span>开始<span class="tgt-br r"></span></button>`
+                        : `<button class="task-btn primary solo" onclick="startTask(event, '${task.id}')">开始</button>`; break; } actionRow = `<div class="task-row task-actions">${actionButton}</div>`; } 
     
             // [v5.1.0] 运行中徽章嵌入参数行; [v6.0.0] 添加卡片样式类
             const cardStyleClass = screenTimeSettings.cardStyle || 'classic';
@@ -1949,6 +1965,17 @@ function applyElapsedFromSource(r, sourceElapsedMs, opts) {
     return r.elapsedTime;
 }
 
+// [v9.44.0] 本次运行的目标时长（全库唯一读取点）
+// 优先级：本次运行的临时目标 > 任务级目标（仅 continuous_target）
+// 注意：临时目标只影响进度/提示/闹钟，不参与金额与习惯计数
+function getRunTargetSeconds(task, running) {
+    if (!task) return 0;
+    const temp = running && running.tempTargetSeconds;
+    if (temp > 0) return Math.floor(temp);
+    if (task.type === 'continuous_target' && task.targetTime > 0) return Math.floor(task.targetTime);
+    return 0;
+}
+
 // [v4.3.8] 修复: Habit Nudge 逻辑移至此
 function updateRunningTimers() { 
     runningTasks.forEach((runningTask, taskId) => { 
@@ -1958,7 +1985,8 @@ function updateRunningTimers() {
             const totalSeconds = Math.floor((runningTask.elapsedTime + Date.now() - runningTask.startTime) / 1000); 
             
             // [v4.7.0] 重构达标提醒逻辑：首次达标检测
-            if (task.type === 'continuous_target' && !runningTask.achieved && totalSeconds >= task.targetTime) { 
+            const __runTargetSec = getRunTargetSeconds(task, runningTask);
+            if (__runTargetSec > 0 && !runningTask.achieved && totalSeconds >= __runTargetSec) { 
                 runningTask.achieved = true; 
                 runningTask.achievedTime = Date.now();
                 saveLocalCache();
@@ -1977,14 +2005,12 @@ function updateRunningTimers() {
                 const __rgb = hexToRgb(colorHex);
                 const __catRgb = __rgb ? `${__rgb.r}, ${__rgb.g}, ${__rgb.b}` : '124, 77, 255';
                 timerElements.forEach(timerElement => {
-                    // [v9.18.0] 迷你卡片使用紧凑时间格式
-                    const isMini = timerElement.closest('.task-card-mini');
-                    let timerText = isMini ? formatTimeMini(totalSeconds) : formatTime(totalSeconds);
+                    // [第三行文案统一] 迷你卡与标准卡统一使用紧凑英文时长
+                    // [计时徽章] 不足 1 小时保留秒，有小时才省略秒（与初次渲染保持一致）
+                    let timerText = formatKpiTimeCompact(totalSeconds, { keepSecondsUnderHour: true });
                     let timerClass = 'task-timer-badge';
-                    if (task.type === 'continuous_target') {
-                        if (runningTask.achieved) {
-                            timerText += `✅`;
-                        }
+                    if (__runTargetSec > 0 && runningTask.achieved) {
+                        timerText += `✅`;
                     }
                     timerElement.textContent = timerText;
                     timerElement.className = timerClass;
@@ -3052,6 +3078,8 @@ function showTaskModal() {
     toggleReminderSettings(false); 
     toggleRecurringReminderVisibility(); 
     document.getElementById('habitRewardsContainer').innerHTML = ''; 
+    // [dt-wheel] 表单重置后同步「提醒时间」滚轮显示
+    if (typeof __dtwRefresh === 'function') __dtwRefresh('reminderDateTime');
     document.getElementById('taskModal').classList.add('show'); 
 }
 function hideTaskModal() { document.getElementById('taskModal').classList.remove('show'); clearFormErrors(); }
@@ -3178,6 +3206,8 @@ function editTask(task) {
     toggleReminderSettings(hasReminder);
     toggleRecurringReminderVisibility(); 
     
+    // [dt-wheel] 回填后同步「提醒时间」滚轮显示
+    if (typeof __dtwRefresh === 'function') __dtwRefresh('reminderDateTime');
     document.getElementById('taskModal').classList.add('show'); 
 }
 
@@ -4995,8 +5025,8 @@ async function completeTask(taskId, fromVoice = false) {
 function formatNotifyClock(ms) {
     if (typeof ms !== 'number' || !isFinite(ms) || ms <= 0) return '—:—';
     const d = new Date(ms);
-    // [v9.43.1] 时间点统一「HH点MM分」
-    return String(d.getHours()).padStart(2, '0') + '点' + String(d.getMinutes()).padStart(2, '0') + '分';
+    // [v9.43.2] 时间点统一 24h HH:MM
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 // 持续类计时信息：由结束时刻 + 实际计时秒数 + 暂停历史反推墙钟起始时刻（start~end 含暂停区间）
 function buildRunTiming(endMs, rawSeconds, pauseHistory) {
@@ -5416,8 +5446,12 @@ function launchAssociatedApp(task) {
     }
 }
 
-function startTask(event, taskId) { 
+function startTask(event, taskId, tempTargetSeconds) { 
     lastLocalActionTime = Date.now();
+    // [v9.44.0] 兜底：任何一次正常开始都先收起目标面板，避免手势中断后面板残留
+    if (typeof __tgtSession !== 'undefined' && __tgtSession) __tgtClose();
+    // [v9.44.0] 本次运行的临时目标（0 = 无目标，只存在 runningData，不写回任务）
+    const __tempTarget = Math.max(0, Math.floor(Number(tempTargetSeconds) || 0));
     const task = tasks.find(t => t.id === taskId); 
     if (!task) return; 
     // [v7.33.5] 始终更新 lastUsed，确保跨设备同步时任务出现在最近任务列表
@@ -5451,11 +5485,16 @@ function startTask(event, taskId) {
             startTime: Date.now() - recoveredFromNative.elapsed,
             elapsedTime: recoveredFromNative.elapsed,
             isPaused: recoveredFromNative.isPaused,
-            achieved: recoveredFromNative.isTargetMet || (task.targetTime && recoveredFromNative.elapsed >= task.targetTime),
+            // [v9.44.0] 达标判定统一走 getRunTargetSeconds（临时目标 > 任务级目标），不再直接读 task.targetTime
+            achieved: (function () {
+                const __recT = getRunTargetSeconds(task, { tempTargetSeconds: __tempTarget });
+                return !!recoveredFromNative.isTargetMet || (__recT > 0 && recoveredFromNative.elapsed >= __recT);
+            })(),
             achievedTime: 0,
             tenMinReminderSent: false,
             pauseHistory: recoveredFromNative.isPaused ? [{ pauseStart: Date.now() }] : [],
             clientId: clientId,
+            tempTargetSeconds: __tempTarget,
             recoveredFromNative: true // 标记来源，便于排查
         };
     } else {
@@ -5467,7 +5506,8 @@ function startTask(event, taskId) {
             achievedTime: 0, 
             tenMinReminderSent: false, 
             pauseHistory: [], 
-            clientId: clientId 
+            clientId: clientId,
+            tempTargetSeconds: __tempTarget
         };
     }
     
@@ -5518,12 +5558,9 @@ function startTask(event, taskId) {
     }
 
     if (enableFloatingTimer && window.Android && window.Android.startFloatingTimer) {
-        let duration = 0;
-        if (task.type === 'continuous_target') {
-            duration = task.targetTime || 0;
-        } else {
-            duration = 0; // 普通计时/消费类走正计时
-        }
+        // [v9.44.0] 目标来自本次运行（任务级目标或临时目标）；都没有则正计时
+        const __targetSec = getRunTargetSeconds(task, runningData);
+        let duration = __targetSec > 0 ? __targetSec : 0;
 
         const colorHex = categoryColors.get(task.category) || '#3498db';
         const appPackage = task.appPackage || '';
@@ -5545,9 +5582,8 @@ function startTask(event, taskId) {
         if (task.type === 'reward' || task.type === 'instant_redeem') {
             duration = task.fixedTime || task.consumeTime || 0;
         } else if (['continuous', 'continuous_target', 'continuous_redeem'].includes(task.type)) {
-            // 达标任务只认 targetTime，普通计时任务闹钟设为 0 (不响铃) 或根据需求
-            if (task.type === 'continuous_target') duration = task.targetTime;
-            else duration = 0; // 纯计时任务通常不需要固定时间的闹钟
+            // [v9.44.0] 统一读本次运行目标（任务级目标或临时目标）；无目标则不响铃
+            duration = getRunTargetSeconds(task, runningData);
         }
         
         // 仅针对有明确目标时长的任务设置闹钟
@@ -5685,8 +5721,10 @@ function resumeTask(taskId) {
         // [v9.36.3] 恢复后按剩余目标时长重新安排达标闹钟（暂停期间已取消，需重新计时）
         if (task && window.Android && window.Android.scheduleAlarmWithId) {
             let remainingMs = 0;
-            if (task.type === 'continuous_target' && (task.targetTime || 0) > 0) {
-                remainingMs = Math.max(0, task.targetTime * 1000 - (r.elapsedTime || 0));
+            // [v9.44.0] 目标统一从本次运行读取（含临时目标）
+            const __targetSec = getRunTargetSeconds(task, r);
+            if (__targetSec > 0) {
+                remainingMs = Math.max(0, __targetSec * 1000 - (r.elapsedTime || 0));
             }
             if (remainingMs > 0) {
                 try {
@@ -5818,15 +5856,20 @@ async function recoverRunningTasksFromNativeService() {
             }
 
             // [v9.17.11-fix] 首次恢复：从原生 Service 构建 runningTask
+            const __recElapsed = parseInt(nativeTimer.elapsed) || 0;
+            // [v9.44.0] 目标统一走 getRunTargetSeconds；原生状态不含临时目标秒数，
+            //           纯离线恢复时该值为 0（登录态由云端 runningData 带回）
+            const __recTarget = getRunTargetSeconds(task, null);
             const recovered = {
-                startTime: Date.now() - (parseInt(nativeTimer.elapsed) || 0),
-                elapsedTime: parseInt(nativeTimer.elapsed) || 0,
+                startTime: Date.now() - __recElapsed,
+                elapsedTime: __recElapsed,
                 isPaused: !!nativeTimer.isPaused,
-                achieved: !!nativeTimer.isTargetMet || (task.targetTime && (parseInt(nativeTimer.elapsed) || 0) >= task.targetTime),
+                achieved: !!nativeTimer.isTargetMet || (__recTarget > 0 && __recElapsed >= __recTarget * 1000),
                 achievedTime: 0,
                 tenMinReminderSent: false,
                 pauseHistory: nativeTimer.isPaused ? [{ pauseStart: Date.now() }] : [],
                 clientId: clientId,
+                tempTargetSeconds: 0,
                 nativeTimerActive: true
             };
             runningTasks.set(task.id, recovered);
@@ -5966,15 +6009,17 @@ window.__onFloatingTimerAction = async function(action, taskName, elapsedMillisF
                         return 'ok';
                     }
                     console.log('[v9.3.2 FloatingTimer] Recovered from native (offline fallback):', nativeTimer);
+                    const __recTarget2 = getRunTargetSeconds(task, null);
                     const recovered = {
                         startTime: Date.now() - nativeTimer.elapsed,
                         elapsedTime: nativeTimer.elapsed,
                         isPaused: nativeTimer.isPaused,
-                        achieved: nativeTimer.isTargetMet || (task.targetTime && nativeTimer.elapsed >= task.targetTime),
+                        achieved: nativeTimer.isTargetMet || (__recTarget2 > 0 && nativeTimer.elapsed >= __recTarget2 * 1000),
                         achievedTime: 0,
                         tenMinReminderSent: false,
                         pauseHistory: nativeTimer.isPaused ? [{ pauseStart: Date.now() }] : [],
                         clientId: clientId,
+                        tempTargetSeconds: 0,
                         nativeTimerActive: true
                     };
                     runningTasks.set(task.id, recovered);
@@ -6290,6 +6335,13 @@ async function stopTask(taskId, fromVoice = false) {
             if (seconds > 0 || timeStr === '') timeStr += `${seconds}秒`;
             if (timeStr === '0秒') timeStr = '0分钟';
             let earnedTimeDescription = ` (${timeStr} × ${task.multiplier})`;
+            // [v9.44.0] 本次临时目标：只写描述与达标提示，金额/习惯判定一律不变
+            const __tempTargetSec = (task.type === 'continuous' && (runningTask.tempTargetSeconds || 0) > 0)
+                ? Math.floor(runningTask.tempTargetSeconds) : 0;
+            if (__tempTargetSec > 0) {
+                const __tempMet = runningTask.achieved || totalSeconds >= __tempTargetSec;
+                earnedTimeDescription += ` · 临时目标${formatTime(__tempTargetSec, false).replace(/0秒$/, '').trim()} · ${__tempMet ? '达标' : '未达标'}`;
+            }
             const targetMet = task.type === 'continuous_target' && (runningTask.achieved || totalSeconds >= task.targetTime);
 
             if (targetMet) {
@@ -6856,8 +6908,22 @@ function filterHistoryByDate(dateStr) {
 async function undoTransaction(transactionId) { 
     const transactionIndex = transactions.findIndex(t => t.id === transactionId); 
     if (transactionIndex === -1) return; 
-    const transaction = transactions[transactionIndex]; 
-    if (!await showConfirm(`确定要撤回这条记录吗？\n\n描述: ${transaction.description}\n金额: ${transaction.type === 'earn' ? '+' : '-'}${formatTime(transaction.amount)}\n\n此操作将影响总余额、每日统计和任务完成次数，且无法恢复。`, '撤回记录')) return; 
+    const transaction = transactions[transactionIndex];
+    // [v9.43.x] 睡眠/小睡记录使用专属提示：参考轨不计入余额，不能说"影响余额和任务完成次数"
+    const __sleepLabel = (typeof getSleepTxIdentityLabel === 'function') ? getSleepTxIdentityLabel(transaction) : null;
+    let __confirmText;
+    if (__sleepLabel) {
+        const __amt = Math.abs(Number(transaction.amount) || 0);
+        const __isRef = (typeof isSleepReferenceTx === 'function') && isSleepReferenceTx(transaction);
+        __confirmText = `确定要撤回这条睡眠记录吗？\n\n类型: ${__sleepLabel}\n描述: ${transaction.description}\n金额: ${__isRef ? '不计入余额（仅对照）' : (transaction.type === 'earn' ? '+' : '-') + formatTime(__amt)}\n\n` +
+            (__isRef
+                ? '这条是参考记录，撤回不会影响总余额与统计。'
+                : `撤回后将${transaction.type === 'earn' ? '退回' : '返还'} ${formatTime(__amt)}；若同夜还有另一条睡眠记录，会按「奖励依据」自动接替计奖。`) +
+            '\n此操作无法恢复。';
+    } else {
+        __confirmText = `确定要撤回这条记录吗？\n\n描述: ${transaction.description}\n金额: ${transaction.type === 'earn' ? '+' : '-'}${formatTime(transaction.amount)}\n\n此操作将影响总余额、每日统计和任务完成次数，且无法恢复。`;
+    }
+    if (!await showConfirm(__confirmText, '撤回记录')) return; 
     
     const task = tasks.find(t => t.id === transaction.taskId);
     
@@ -6950,6 +7016,12 @@ async function performLegacyUndo(transaction, transactionIndex, task) {
 
     // [v9.1.0] dailyChanges 由云端 tb_daily 权威管理，撤销操作时云端已自动反向更新
     // 不再需要本地 recalculateDailyStats
+
+    // [v9.43.x] 睡眠记录撤回后的统一后处理（该夜奖惩归位 + 睡眠缓存/卡片刷新）
+    // 必须在 splice 之后调用：归位只看 transactions，若之前调用会把刚删的记录重新算进去
+    if (typeof __afterSleepRecordRemoved === 'function') {
+        await __afterSleepRecordRemoved(transaction);
+    }
 
     saveLocalCache();
     updateAllUI();
@@ -7050,7 +7122,181 @@ function calculateHabitReward(task, streak) {
 }
 
 // --- Backdate Modal ---
-// [v4.2.0] Updated showBackdateModal to support 'count' mode
+// [v9.45.0] 补录弹窗 · 长按数字滚轮（两种录入方式同屏 + 睡眠闹钟式联动）
+// 复用 app-sleep.js 的 SleepDurationWheel / sdp 长按引擎（同一 420ms 阈值、8px 容差、
+// 闭合竖线→半包括号 240ms 形变、10ms 振动与齿轮音效），这里只提供「字段读写 + 刷新 + 联动」适配层。
+// 原则：滚轮不改变任何落库口径 —— 值仍写回原有 input，
+//       时刻仍以 HH:MM 交给 saveBackdate 的原解析，时长仍按「小时 + 分钟」写入。
+const __BD_PAD2 = (v) => (v < 10 ? '0' + v : String(v));
+
+// [v9.45.0] 两栏同屏后，用「最后一次被用户拖动的那一侧」判断提交口径：
+// 拖过时长＝按时长；拖过开始/结束＝按起止时间。打开弹窗默认按时长（与改造前一致）。
+let __bdTouchedSide = 'duration';
+
+function __bdParseHM(str) {
+    const m = /^(\d{1,2}):(\d{2})/.exec((str || '').trim());
+    if (!m) return null;
+    return {
+        h: Math.min(23, Math.max(0, parseInt(m[1], 10) || 0)),
+        m: Math.min(59, Math.max(0, parseInt(m[2], 10) || 0))
+    };
+}
+
+function __bdInputFor(scene, unit) {
+    if (scene === 'bdDur') return document.getElementById(unit === 'h' ? 'backdateHours' : 'backdateMinutes');
+    if (scene === 'bdStart') return document.getElementById('backdateStartTime');
+    if (scene === 'bdEnd') return document.getElementById('backdateEndTime');
+    return null;
+}
+
+function __bdGetInt(id) {
+    const el = document.getElementById(id);
+    const v = parseInt(el && el.value, 10);
+    return isNaN(v) ? 0 : v;
+}
+
+// 时长的唯一换算（0–1439 分钟）
+function __bdGetDurMin() {
+    return Math.max(0, Math.min(1439, __bdGetInt('backdateHours') * 60 + __bdGetInt('backdateMinutes')));
+}
+function __bdSetDurMin(total) {
+    const v = ((Math.round(total) % 1440) + 1440) % 1440;
+    document.getElementById('backdateHours').value = String(Math.floor(v / 60));
+    document.getElementById('backdateMinutes').value = String(v % 60);
+}
+
+// 时刻的唯一换算（0–1439 分钟，跨零点按 24 小时循环）
+function __bdGetTimeMin(id) {
+    const parts = __bdParseHM((document.getElementById(id) || {}).value || '');
+    return parts ? parts.h * 60 + parts.m : 0;
+}
+function __bdSetTimeMin(id, total) {
+    const v = ((Math.round(total) % 1440) + 1440) % 1440;
+    document.getElementById(id).value = __BD_PAD2(Math.floor(v / 60)) + ':' + __BD_PAD2(v % 60);
+}
+
+// [v9.45.0] 补录日期（年 / 月 / 日）：原 #backdateDate 仍是唯一取值来源
+function __bdGetDateParts() {
+    const v = (document.getElementById('backdateDate') || {}).value || '';
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+    if (m) return { y: parseInt(m[1], 10), m: parseInt(m[2], 10), d: parseInt(m[3], 10) };
+    const n = new Date();
+    return { y: n.getFullYear(), m: n.getMonth() + 1, d: n.getDate() };
+}
+function __bdSetDateParts(p) {
+    document.getElementById('backdateDate').value = p.y + '-' + __BD_PAD2(p.m) + '-' + __BD_PAD2(p.d);
+}
+// 当月实际天数（2 月按闰年 28/29 返回）
+function __bdDaysInMonth(y, m) {
+    return new Date(y, m, 0).getDate();
+}
+// 年 / 月 / 日 写回：改年或改月后，日按当月天数收敛（31 日切 2 月 → 28/29 日）
+function __bdWriteDate(scene, v) {
+    const p = __bdGetDateParts();
+    if (scene === 'bdDateY') p.y = v;
+    else if (scene === 'bdDateM') p.m = v;
+    else p.d = v;
+    p.d = Math.min(p.d, __bdDaysInMonth(p.y, p.m));
+    __bdSetDateParts(p);
+    __bdPaint();
+}
+
+// [v9.45.0] 联动唯一入口（对齐睡眠闹钟：起始时刻为锚点，结束 = 开始 + 时长）
+// 改时长 / 改开始 → 只动结束；改结束 → 只动时长，保证「结束 − 开始 = 时长」恒成立。
+function __bdSyncFromDuration() {
+    __bdSetTimeMin('backdateEndTime', __bdGetTimeMin('backdateStartTime') + __bdGetDurMin());
+}
+function __bdSyncFromEnd() {
+    __bdSetDurMin((__bdGetTimeMin('backdateEndTime') - __bdGetTimeMin('backdateStartTime') + 1440) % 1440);
+}
+
+function __bdPaint() {
+    const setText = (sel, text) => {
+        document.querySelectorAll(sel).forEach(el => { if (el.textContent !== text) el.textContent = text; });
+    };
+    const durScope = '#backdateWheelMode .sdp-field[data-sdp-scene="bdDur"] ';
+    setText(durScope + '.sdp-num[data-sdp-unit="h"]', String(__bdGetInt('backdateHours')));
+    setText(durScope + '.sdp-num[data-sdp-unit="m"]', String(__bdGetInt('backdateMinutes')));
+    [['bdStart', 'backdateStartTime'], ['bdEnd', 'backdateEndTime']].forEach(([scene, id]) => {
+        const el = document.getElementById(id);
+        const parts = __bdParseHM((el && el.value) || '') || { h: 0, m: 0 };
+        const scope = '#backdateWheelMode .sdp-field[data-sdp-scene="' + scene + '"] ';
+        setText(scope + '.sdp-num[data-sdp-unit="h"]', __BD_PAD2(parts.h));
+        setText(scope + '.sdp-num[data-sdp-unit="m"]', __BD_PAD2(parts.m));
+    });
+    // 年 / 月 / 日
+    const dp = __bdGetDateParts();
+    setText('#bdDateWheel .sdp-field[data-sdp-scene="bdDateY"] .sdp-num', String(dp.y));
+    setText('#bdDateWheel .sdp-field[data-sdp-scene="bdDateM"] .sdp-num', __BD_PAD2(dp.m));
+    setText('#bdDateWheel .sdp-field[data-sdp-scene="bdDateD"] .sdp-num', __BD_PAD2(dp.d));
+}
+
+const __BD_WHEEL_CTX = {
+    // 小时 0–23；分钟 0–59、步长 1（补录里所有分钟滚轮均按 1 分钟微调；时刻列由引擎按 mode==='time' 循环）
+    // 日期：年 2000–2100（原生日期框原本也不限制上限，超未来仍由原日期校验拦截）、月 1–12、日 1–当月天数
+    spec(mode, scene, unit) {
+        if (scene === 'bdDateY') return { min: 2000, max: 2100, step: 1 };
+        if (scene === 'bdDateM') return { min: 1, max: 12, step: 1 };
+        if (scene === 'bdDateD') {
+            const p = __bdGetDateParts();
+            return { min: 1, max: __bdDaysInMonth(p.y, p.m), step: 1 };
+        }
+        return unit === 'h' ? { min: 0, max: 23, step: 1 } : { min: 0, max: 59, step: 1 };
+    },
+    value(mode, scene, unit) {
+        if (scene === 'bdDateY' || scene === 'bdDateM' || scene === 'bdDateD') {
+            const p = __bdGetDateParts();
+            return scene === 'bdDateY' ? p.y : (scene === 'bdDateM' ? p.m : p.d);
+        }
+        const el = __bdInputFor(scene, unit);
+        if (!el) return 0;
+        if (scene === 'bdDur') {
+            const v = parseInt(el.value, 10);
+            return isNaN(v) ? 0 : Math.max(0, v);
+        }
+        const parts = __bdParseHM(el.value) || { h: 0, m: 0 };
+        return unit === 'h' ? parts.h : parts.m;
+    },
+    write(mode, scene, unit, v) {
+        if (scene === 'bdDateY' || scene === 'bdDateM' || scene === 'bdDateD') {
+            __bdWriteDate(scene, v);   // 日期不参与时长/时刻联动，也不改变提交口径
+            return;
+        }
+        const el = __bdInputFor(scene, unit);
+        if (!el) return;
+        __bdTouchedSide = (scene === 'bdDur') ? 'duration' : 'range';
+        if (scene === 'bdDur') {
+            el.value = String(v);
+            __bdSyncFromDuration();           // 时长 → 结束
+        } else if (scene === 'bdStart') {
+            const parts = __bdParseHM(el.value) || { h: 0, m: 0 };
+            if (unit === 'h') parts.h = v; else parts.m = v;
+            el.value = __BD_PAD2(parts.h) + ':' + __BD_PAD2(parts.m);   // 仍以 HH:MM 交给原解析
+            __bdSyncFromDuration();           // 开始 → 结束
+        } else {
+            const parts = __bdParseHM(el.value) || { h: 0, m: 0 };
+            if (unit === 'h') parts.h = v; else parts.m = v;
+            el.value = __BD_PAD2(parts.h) + ':' + __BD_PAD2(parts.m);
+            __bdSyncFromEnd();                // 结束 → 时长
+        }
+        __bdPaint();
+    },
+    paint() { __bdPaint(); }
+};
+
+// 登记上下文 + 绑定长按手势（仅补录弹窗打开期间生效，避免影响睡眠设置）
+function __bdInstallWheelContext() {
+    if (typeof __sdpUseContext !== 'function' || typeof __sdpBindDigits !== 'function') return;
+    __sdpUseContext(__BD_WHEEL_CTX);
+    const host = document.getElementById('backdateModal');
+    if (host) __sdpBindDigits(host);
+}
+
+function __bdReleaseWheelContext() {
+    if (typeof __sdpAbort === 'function') __sdpAbort();
+    if (typeof __sdpUseContext === 'function') __sdpUseContext(null);
+}
+
 function showBackdateModal(taskId) {
     const task = tasks.find(t => t.id === taskId);
     if (!task) return;
@@ -7064,61 +7310,51 @@ function showBackdateModal(taskId) {
     const mm = String(today.getMonth() + 1).padStart(2, '0');
     const dd = String(today.getDate()).padStart(2, '0');
     document.getElementById('backdateDate').value = `${yyyy}-${mm}-${dd}`;
-    document.getElementById('backdateDate').max = `${yyyy}-${mm}-${dd}`;
     
     // Reset forms
-    document.getElementById('backdateHours').value = '';
-    document.getElementById('backdateMinutes').value = '';
-    document.getElementById('backdateCount').value = '1';
+    // [v9.45.0] 两种录入方式同屏，默认值保持上一轮：时长 0 时 30 分；起止时刻以当前时间为基准。
+    //   为保证「结束 − 开始 = 时长」从打开起就成立，开始＝当前时刻、结束＝开始＋30 分钟（跨零点循环）。
     const now = new Date();
-    const hours = String(now.getHours()).padStart(2, '0');
-    const minutes = String(now.getMinutes()).padStart(2, '0');
-    const currentTime = `${hours}:${minutes}`;
-    document.getElementById('backdateStartTime').value = currentTime;
-    document.getElementById('backdateEndTime').value = currentTime;
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    document.getElementById('backdateHours').value = '0';
+    document.getElementById('backdateMinutes').value = '30';
+    document.getElementById('backdateCount').value = '1';
+    __bdSetTimeMin('backdateStartTime', nowMin);
+    __bdSyncFromDuration();
+    __bdTouchedSide = 'duration';
     
     clearFormErrors();
     
     // [v4.2.0] Auto-select mode based on task type
     const isDurationTask = ['continuous', 'continuous_target', 'continuous_redeem'].includes(task.type);
     
-    document.getElementById('backdateModeSwitchContainer').classList.toggle('hidden', !isDurationTask);
-    document.getElementById('backdateDurationMode').classList.toggle('hidden', isDurationTask);
-    document.getElementById('backdateRangeMode').classList.toggle('hidden', isDurationTask);
+    document.getElementById('backdateWheelMode').classList.toggle('hidden', !isDurationTask);
     document.getElementById('backdateCountMode').classList.toggle('hidden', isDurationTask);
-
-    if (isDurationTask) {
-        switchBackdateMode('duration');
-    } else {
-        // It's 'reward' or 'instant_redeem', force 'count' mode
-        currentBackdateMode = 'count';
-        document.getElementById('backdateDurationMode').classList.add('hidden');
-        document.getElementById('backdateRangeMode').classList.add('hidden');
-        document.getElementById('backdateCountMode').classList.remove('hidden');
-    }
+    // It's 'reward' or 'instant_redeem', force 'count' mode；计时类默认按「时长」口径（与改造前一致）
+    currentBackdateMode = isDurationTask ? 'duration' : 'count';
     
     // [v9.38.0] 重置「发生时刻」（可选，留空＝只记日期）；仅「按次」类任务显示，计时类保持原样
     document.getElementById('backdateOccurredTime').value = '';
     document.getElementById('backdateOccurredTimeGroup').classList.toggle('hidden', isDurationTask);
+    // [dt-wheel] 清空后同步「发生时刻」滚轮显示（空值显示「—」）
+    if (typeof __dtwRefresh === 'function') __dtwRefresh('backdateOccurredTime');
 
     document.getElementById('backdateModal').classList.add('show');
+    // [v9.45.0] 登记长按滚轮上下文并刷新数字（真实值仍由隐藏输入框持有）
+    __bdInstallWheelContext();
+    __bdPaint();
 }
 
-function hideBackdateModal() { document.getElementById('backdateModal').classList.remove('show'); currentBackdateTaskId = null; }
+function hideBackdateModal() {
+    // [v9.45.0] 关闭弹窗时收起可能展开的数字列并解除上下文（不影响睡眠设置的长按滚轮）
+    __bdReleaseWheelContext();
+    document.getElementById('backdateModal').classList.remove('show');
+    currentBackdateTaskId = null;
+}
 
 
 
 // [v5.6.0] 手动检测补录功能已删除，改用自动补录系统
-
-// [v4.2.0] switchBackdateMode now only handles duration/range
-function switchBackdateMode(mode) {
-    currentBackdateMode = mode;
-    document.getElementById('backdateDurationMode').classList.toggle('hidden', mode !== 'duration');
-    document.getElementById('backdateRangeMode').classList.toggle('hidden', mode === 'duration');
-    // [v9.38.0] 选择器限定到模式开关容器（等价原行为，避免误伤弹窗内其它 mode-switch 按钮）
-    document.querySelectorAll('#backdateModeSwitchContainer .mode-switch button').forEach(btn => btn.classList.toggle('active', btn.dataset.mode === mode));
-    clearFormErrors();
-}
 
 // [v4.3.0] Reworked saveBackdate to NOT call processHabitCompletion, calls rebuildHabitStreak instead
 async function saveBackdate(event) {
@@ -7130,6 +7366,15 @@ async function saveBackdate(event) {
     
     const dateStr = document.getElementById('backdateDate').value;
     if (!dateStr) { showAlert('请选择补记日期'); return; }
+    // [v9.45.0] 日期改长按滚轮后，原 #backdateDate 变为隐藏（不再触发原生 max 校验），
+    // 因此把「不能晚于今天」这条原规则显式保留在这里（规则本身未变）
+    if (dateStr > getLocalDateString(new Date())) { showAlert('补记日期不能晚于今天'); return; }
+
+    // [v9.45.0] 两种录入方式同屏：以用户最后一次实际拖动的那一侧决定校验分支与 occurredAt 口径
+    // （拖过时长＝按时长；拖过开始/结束＝按起止时间；全程未拖动＝按时长，与改造前默认一致）
+    if (currentBackdateMode !== 'count') {
+        currentBackdateMode = (__bdTouchedSide === 'range') ? 'range' : 'duration';
+    }
 
     // [v4.5.4] FIX: Use real time if backdating for "today"
     let backdateTimestamp;
@@ -7812,5 +8057,454 @@ function isHabitPeriodMet(task, referenceDate = new Date()) {
     }
     return count >= targetCount;
 }
+
+/* ============================================================
+   [v9.44.0] 标准任务卡「开始」长按 → 本次目标时长（MVP）
+   ------------------------------------------------------------
+   · 点按 = 普通开始（行为完全不变，仍走 inline onclick → startTask）
+   · 长按 420ms / 8px 容差 → 按钮两侧短竖线展开成半包括号（240ms）
+   · 以按钮为锚点弹出面板：默认「无目标」，预设 15 / 25(番茄钟) / 45 / 60，
+     末项「自定义…」复用 SleepDurationWheel（与长按数字滚轮同一套引擎）
+   · 同一次触摸内：滑到哪项松手即开始；拖出面板＝取消；取消静默收回
+   · 目标只写入本次 runningData.tempTargetSeconds，不写回 task，不参与金额
+   · 动效只作用于独立细线/面板（transform/opacity），不缩放毛玻璃卡片
+   ============================================================ */
+const __TGT_LONG_PRESS_MS = 420;
+const __TGT_MOVE_TOL = 8;
+const __TGT_CUSTOM_DWELL_MS = 160;
+const __TGT_ITEMS = [
+    { sec: 0,    label: '无目标', sub: '普通开始' },
+    { sec: 900,  label: '15 分钟' },
+    { sec: 1500, label: '25 分钟', sub: '番茄钟' },
+    { sec: 2700, label: '45 分钟' },
+    { sec: 3600, label: '60 分钟' },
+    { sec: -1,   label: '自定义…', sub: '5–180 分钟' },
+    { sec: -2,   label: '取消', sub: '' }
+];
+
+let __tgtSession = null;
+let __tgtPanelEl = null;
+let __tgtHeadEl = null;
+let __tgtListEl = null;
+let __tgtWheelWrap = null;
+let __tgtWheelBox = null;
+let __tgtWheelInstance = null;
+let __tgtWheelValue = 30;
+let __tgtSuppressTaskId = null;
+let __tgtSuppressTimer = 0;
+let __tgtCloseTimer = 0;
+
+function __tgtHaptic(ms) {
+    try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* 忽略 */ }
+}
+
+function __tgtTickSound() {
+    try {
+        if (typeof __sdpAudio !== 'undefined' && __sdpAudio) __sdpAudio.click(1);
+    } catch (e) { /* 静默 */ }
+}
+
+function __tgtEnsurePanel() {
+    if (__tgtPanelEl) return;
+    const p = document.createElement('div');
+    p.className = 'tgt-panel';
+    p.hidden = true;
+    p.setAttribute('role', 'menu');
+    p.setAttribute('aria-label', '本次目标时长');
+
+    const head = document.createElement('div');
+    head.className = 'tgt-head';
+    head.textContent = '本次目标时长';
+
+    const list = document.createElement('div');
+    list.className = 'tgt-list';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'tgt-wheel-wrap';
+    wrap.hidden = true;
+    const box = document.createElement('div');
+    box.className = 'tgt-wheel';
+    wrap.appendChild(box);
+
+    p.appendChild(head);
+    p.appendChild(list);
+    p.appendChild(wrap);
+    document.body.appendChild(p);
+
+    p.addEventListener('pointerdown', __tgtPanelPointerDown, { passive: false });
+    __tgtPanelEl = p;
+    __tgtHeadEl = head;
+    __tgtListEl = list;
+    __tgtWheelWrap = wrap;
+    __tgtWheelBox = box;
+}
+
+function __tgtBuildItems() {
+    __tgtListEl.innerHTML = '';
+    __TGT_ITEMS.forEach((it, i) => {
+        const row = document.createElement('div');
+        row.className = 'tgt-item' + (it.sec === -2 ? ' is-cancel' : '');
+        row.setAttribute('data-tgt-sec', String(it.sec));
+        row.setAttribute('data-tgt-idx', String(i));
+        const label = document.createElement('span');
+        label.className = 'tgt-label';
+        label.textContent = it.label;
+        row.appendChild(label);
+        if (it.sub) {
+            const sub = document.createElement('span');
+            sub.className = 'tgt-sub';
+            sub.textContent = it.sub;
+            row.appendChild(sub);
+        }
+        __tgtListEl.appendChild(row);
+    });
+}
+
+function __tgtEnsureWheel() {
+    if (__tgtWheelInstance) return;
+    if (typeof SleepDurationWheel !== 'function') return;
+    __tgtWheelInstance = new SleepDurationWheel(__tgtWheelBox);
+    __tgtWheelInstance.onChange = (v) => {
+        __tgtWheelValue = v;
+        if (__tgtHeadEl) __tgtHeadEl.textContent = `本次目标 ${v} 分钟`;
+    };
+    __tgtWheelInstance.onSettled = () => {
+        if (!__tgtSession) return;
+        // 滚轮值单位是「分钟」，提交给 startTask 的目标必须是「秒」
+        __tgtCommit(__tgtWheelValue * 60);
+    };
+}
+
+function __tgtPanelPointerDown(e) {
+    const s = __tgtSession;
+    if (!s) return;
+    const row = e.target && e.target.closest ? e.target.closest('.tgt-item') : null;
+
+    // 列表态：支持直接点选（也用于上一次手势 pointerup 丢失时的兜底）
+    if (!s.custom) {
+        if (!row) return;
+        const sec = Number(row.getAttribute('data-tgt-sec'));
+        __tgtSelect(row);
+        e.preventDefault();
+        if (sec === -2) { __tgtAbort(); return; }
+        if (sec === -1) { __tgtEnterCustom(false); return; }
+        __tgtCommit(sec);
+        return;
+    }
+
+    if (row) return;
+    if (!__tgtWheelInstance) return;
+    try { __tgtPanelEl.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+    s.wheelPid = e.pointerId;
+    s.wheelActive = true;
+    __tgtHaptic(4);
+    __tgtWheelInstance.startDrag(e.pointerId, e.clientY);
+    e.preventDefault();
+}
+
+function __tgtItemAt(x, y) {
+    const el = document.elementFromPoint(x, y);
+    const row = el && el.closest ? el.closest('.tgt-item') : null;
+    return (row && __tgtPanelEl && __tgtPanelEl.contains(row)) ? row : null;
+}
+
+function __tgtSetOutside(out) {
+    const s = __tgtSession;
+    if (!s || s.outside === out) return;
+    s.outside = out;
+    if (__tgtPanelEl) __tgtPanelEl.classList.toggle('tgt-outside', out);
+    if (out) {
+        if (s.selectedEl) s.selectedEl.classList.remove('sel');
+        s.selectedEl = null;
+    }
+}
+
+function __tgtSelect(row) {
+    const s = __tgtSession;
+    if (!s || !row) return;
+    __tgtSetOutside(false);
+    if (s.selectedEl === row) return;
+    if (s.selectedEl) s.selectedEl.classList.remove('sel');
+    s.selectedEl = row;
+    row.classList.add('sel');
+    __tgtHaptic(4);
+    __tgtTickSound();
+}
+
+function __tgtPosition() {
+    const s = __tgtSession;
+    if (!s || !__tgtPanelEl) return;
+    const rect = s.btn.getBoundingClientRect();
+    const pw = __tgtPanelEl.offsetWidth || 200;
+    const ph = __tgtPanelEl.offsetHeight || 260;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left = rect.left + rect.width / 2 - pw / 2;
+    left = Math.max(8, Math.min(left, vw - pw - 8));
+    let top = rect.bottom + 8;
+    if (top + ph > vh - 8) top = Math.max(8, rect.top - ph - 8);
+    __tgtPanelEl.style.left = left + 'px';
+    __tgtPanelEl.style.top = top + 'px';
+}
+
+function __tgtOpen() {
+    const s = __tgtSession;
+    if (!s) return;
+    s.timer = 0;
+    s.live = true;
+    s.btn.classList.remove('tgt-closing');
+    s.btn.classList.add('tgt-hold');
+    __tgtHaptic(10);
+    __tgtTickSound();
+
+    __tgtEnsurePanel();
+    __tgtBuildItems();
+    clearTimeout(__tgtCloseTimer);
+    __tgtHeadEl.textContent = '本次目标时长';
+    __tgtListEl.hidden = false;
+    __tgtWheelWrap.hidden = true;
+    __tgtPanelEl.classList.remove('tgt-outside');
+    __tgtPanelEl.hidden = false;
+
+    s.custom = false;
+    s.outside = false;
+    s.wheelActive = false;
+    s.wheelPid = null;
+    const first = __tgtListEl.querySelector('.tgt-item');
+    s.selectedEl = first;
+    if (first) first.classList.add('sel');
+
+    __tgtPosition();
+    requestAnimationFrame(() => {
+        if (__tgtSession === s && __tgtPanelEl) __tgtPanelEl.classList.add('show');
+    });
+}
+
+function __tgtEnterCustom(keepDrag) {
+    const s = __tgtSession;
+    if (!s || s.custom) return;
+    __tgtEnsureWheel();
+    if (!__tgtWheelInstance) return;
+    if (s.dwell) { clearTimeout(s.dwell); s.dwell = 0; }
+    s.custom = true;
+    s.outside = false;
+    if (__tgtPanelEl) __tgtPanelEl.classList.remove('tgt-outside');
+    __tgtListEl.hidden = true;
+    __tgtWheelWrap.hidden = false;
+    __tgtWheelInstance.setRange(5, 180, __tgtWheelValue, 5);
+    __tgtWheelInstance.format = (v) => `${v}`;
+    __tgtWheelInstance.render();
+    __tgtHeadEl.textContent = `本次目标 ${__tgtWheelValue} 分钟`;
+    __tgtPosition();
+    __tgtHaptic(10);
+    if (keepDrag && s.pid) {
+        s.wheelActive = true;
+        s.wheelPid = s.pid;
+        __tgtWheelInstance.startDrag(s.pid, s.lastY || s.sy);
+    }
+}
+
+function __tgtCancelPending() {
+    const s = __tgtSession;
+    if (!s) return;
+    if (s.timer) { clearTimeout(s.timer); s.timer = 0; }
+    __tgtSession = null;
+    s.btn.classList.remove('tgt-hold', 'tgt-closing');
+}
+
+function __tgtAbort() {
+    const s = __tgtSession;
+    if (!s) return;
+    __tgtClose();
+}
+
+function __tgtCommit(sec) {
+    const s = __tgtSession;
+    if (!s) return;
+    const taskId = s.taskId;
+    __tgtSuppressTaskId = taskId;
+    clearTimeout(__tgtSuppressTimer);
+    __tgtSuppressTimer = setTimeout(() => { __tgtSuppressTaskId = null; }, 800);
+    __tgtClose();
+    startTask(null, taskId, sec);
+}
+
+function __tgtClose() {
+    const s = __tgtSession;
+    __tgtSession = null;
+    if (s) {
+        if (s.timer) clearTimeout(s.timer);
+        if (s.dwell) clearTimeout(s.dwell);
+        s.btn.classList.remove('tgt-hold');
+        s.btn.classList.add('tgt-closing');
+        setTimeout(() => s.btn.classList.remove('tgt-closing'), 200);
+    }
+    if (__tgtWheelInstance) __tgtWheelInstance.stop();
+    if (__tgtPanelEl) {
+        __tgtPanelEl.classList.remove('show', 'tgt-outside');
+        clearTimeout(__tgtCloseTimer);
+        __tgtCloseTimer = setTimeout(() => {
+            if (!__tgtSession && __tgtPanelEl) __tgtPanelEl.hidden = true;
+        }, 180);
+    }
+}
+
+function __tgtOnPointerDown(e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (__tgtSession) {
+        // 面板已打开：点面板内交给面板处理；点面板外一律先收起（兜底 pointerup 丢失）
+        if (__tgtPanelEl && __tgtPanelEl.contains(e.target)) return;
+        __tgtAbort();
+        return;
+    }
+    const btn = e.target && e.target.closest ? e.target.closest('[data-start-task]') : null;
+    if (!btn) return;
+    const taskId = btn.getAttribute('data-start-task');
+    const task = tasks.find(t => t.id === taskId);
+    if (!task || task.type !== 'continuous' || runningTasks.has(taskId)) return;
+
+    __tgtSession = {
+        pid: e.pointerId,
+        taskId: taskId,
+        btn: btn,
+        sx: e.clientX,
+        sy: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        timer: 0,
+        dwell: 0,
+        live: false,
+        selectedEl: null,
+        custom: false,
+        outside: false,
+        wheelActive: false,
+        wheelPid: null
+    };
+    try { btn.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+    const s = __tgtSession;
+    s.timer = setTimeout(__tgtOpen, __TGT_LONG_PRESS_MS);
+}
+
+function __tgtOnPointerMove(e) {
+    const s = __tgtSession;
+    if (!s) return;
+
+    // 自定义轮盘：松手后重新按下拖动（新指针）
+    if (s.custom && s.wheelPid !== null && e.pointerId === s.wheelPid && __tgtWheelInstance) {
+        e.preventDefault();
+        __tgtWheelInstance.moveDrag(e.pointerId, e.clientY);
+        return;
+    }
+    if (e.pointerId !== s.pid) return;
+
+    if (!s.live) {
+        if (s.timer && Math.hypot(e.clientX - s.sx, e.clientY - s.sy) > __TGT_MOVE_TOL) {
+            __tgtCancelPending();
+        }
+        return;
+    }
+
+    e.preventDefault();
+    s.lastX = e.clientX;
+    s.lastY = e.clientY;
+
+    if (s.custom) {
+        if (s.wheelActive && __tgtWheelInstance) __tgtWheelInstance.moveDrag(e.pointerId, e.clientY);
+        return;
+    }
+
+    const hit = __tgtItemAt(e.clientX, e.clientY);
+    if (hit) {
+        if (s.dwell) { clearTimeout(s.dwell); s.dwell = 0; }
+        __tgtSelect(hit);
+        const sec = Number(hit.getAttribute('data-tgt-sec'));
+        if (sec === -1 && !s.custom) {
+            s.dwell = setTimeout(() => {
+                s.dwell = 0;
+                if (__tgtSession === s && !s.custom) __tgtEnterCustom(true);
+            }, __TGT_CUSTOM_DWELL_MS);
+        }
+        return;
+    }
+
+    // 不在任何选项上：滚动经过面板内空白不取消；拖出面板才进入取消态
+    if (__tgtPanelEl) {
+        const r = __tgtPanelEl.getBoundingClientRect();
+        const outside = e.clientX < r.left - 12 || e.clientX > r.right + 12 ||
+                        e.clientY < r.top - 12 || e.clientY > r.bottom + 12;
+        __tgtSetOutside(outside);
+    }
+}
+
+function __tgtOnPointerUp(e, cancelled) {
+    const s = __tgtSession;
+    if (!s) return;
+
+    // 自定义轮盘：新指针松手
+    if (s.custom && s.wheelPid !== null && e.pointerId === s.wheelPid) {
+        s.wheelPid = null;
+        s.wheelActive = false;
+        if (!cancelled && __tgtWheelInstance) __tgtWheelInstance.endDrag();
+        return;
+    }
+    if (e.pointerId !== s.pid) return;
+
+    if (!s.live) {
+        __tgtCancelPending();
+        return;
+    }
+
+    if (s.custom) {
+        if (s.wheelActive && __tgtWheelInstance) {
+            s.wheelActive = false;
+            if (cancelled) __tgtAbort();
+            else __tgtWheelInstance.endDrag();
+        }
+        return;
+    }
+
+    if (cancelled || s.outside || !s.selectedEl) {
+        __tgtAbort();
+        return;
+    }
+
+    const sec = Number(s.selectedEl.getAttribute('data-tgt-sec'));
+    if (sec === -2) { __tgtAbort(); return; }
+    if (sec === -1) { __tgtEnterCustom(false); return; }
+    __tgtCommit(sec);
+}
+
+document.addEventListener('pointerdown', __tgtOnPointerDown, true);
+document.addEventListener('pointermove', __tgtOnPointerMove, { passive: false, capture: true });
+document.addEventListener('pointerup', (e) => __tgtOnPointerUp(e, false), true);
+document.addEventListener('pointercancel', (e) => __tgtOnPointerUp(e, true), true);
+
+// 长按已选中选项：拦掉随后补发的 click，避免「选了目标又普通开始」重复触发
+document.addEventListener('click', (e) => {
+    if (!__tgtSuppressTaskId) return;
+    const btn = e.target && e.target.closest ? e.target.closest('[data-start-task]') : null;
+    if (!btn) return;
+    if (btn.getAttribute('data-start-task') === __tgtSuppressTaskId) {
+        e.preventDefault();
+        e.stopPropagation();
+        __tgtSuppressTaskId = null;
+    }
+}, true);
+
+// 自定义态：点面板外部 / 按 Esc 取消（未选时才允许）
+document.addEventListener('pointerdown', (e) => {
+    const s = __tgtSession;
+    if (!s || !s.custom) return;
+    if (__tgtPanelEl && __tgtPanelEl.contains(e.target)) return;
+    __tgtAbort();
+}, true);
+
+document.addEventListener('keydown', (e) => {
+    if (!__tgtSession) return;
+    if (e.key === 'Escape' || e.key === 'Esc') {
+        e.preventDefault();
+        __tgtAbort();
+    }
+});
 
 
