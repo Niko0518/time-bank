@@ -281,7 +281,7 @@ ${typeText ? `- 类型：${typeText}` : ''}
 【重要】只输出视觉描述本身，不要任何解释、标题、Markdown 符号、列表项或前缀。直接输出一段连贯的中文描述。`;
 
         // [v9.37.2] 改走套餐内资源点通道（混元 hy3）：不再依赖用户自费的 MiniMax Key，
-        // 与生图链路（云函数 hunyuan-image）统一到同一份套餐额度内
+        // 与生图链路（云函数 Hy-Image-3.5-preview）统一到同一份套餐额度内
         const text = await this.callAI(prompt, {
             provider: 'cloudbase',
             model: this.CLOUDBASE_AI.defaultModel,
@@ -294,8 +294,8 @@ ${typeText ? `- 类型：${typeText}` : ''}
     },
 
     /**
-     * [v9.36.0] 生成任务卡片背景图：改用腾讯云 CloudBase 资源点 hunyuan-image（替代 MiniMax image-01）
-     * 生图在云函数 timebankAI.generateTaskImage 完成（零边际成本，无需用户自填 Key）。
+     * [v9.44.x] 生成任务卡片背景图：使用小程序成长计划生图资源包 Hy-Image-3.5-preview
+     * 生图在云函数 timebankAI.generateTaskImage 完成（资源包仅限小程序云函数/云托管/控制台调用，Web 不直连）。
      * @param {object} taskInfo - { name, note, category, colorHex, type }
      * @param {object} [options] - { aspectRatio, prompt, timeoutMs, onProgress, abortSignal }
      * @returns {Promise<{base64: string, mimeType: string, visualDescription: string}>}

@@ -951,7 +951,7 @@ const TimeBot = {
             const loadingEl = document.getElementById(loadingId);
             if (loadingEl) loadingEl.remove();
 
-            // 2. 云端生图（CloudBase 资源点 hunyuan-image）
+            // 2. 云端生图（小程序成长计划资源包 Hy-Image-3.5-preview）
             const onProgress = (stage) => this._chatStatus(stage);
             const result = await AI_ASSISTANT_SERVICE.generateTaskBackgroundImage(
                 {

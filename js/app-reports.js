@@ -3172,24 +3172,19 @@ waitTime: 200
     },
     {
 id: 'edit-type',
-title: '任务类型：计时获得',
-text: '计时获得按实际时长获得时间；可开启「设置目标」，达到目标后再获得额外奖励。',
-// [v9.17.4] 改为精准定位 trigger；展开时圈选 trigger + options 容器
-getTarget: () => {
-    const trigger = document.getElementById('taskTypeTrigger');
-    if (!trigger) return null;
-    const expanded = document.querySelector('.task-type-options:not(.hidden)');
-    return expanded || trigger;
-},
+title: '任务类型：四种类型直接展开',
+text: '计次获得、计时获得、计次消费、计时消费直接列出；当前任务使用计时获得，按实际时长获得时间，可开启「设置目标」。',
+// [内联改造] 圈选四型卡片整体
+getTarget: () => document.getElementById('taskTypeInline'),
 ensure: () => openOnboardingEditTask(getOnboardingEditTaskId()),
 scrollIntoView: true
     },
     {
 id: 'edit-category',
 title: '任务分类',
-text: '可以选择已有的分类标签，也可以直接输入新分类，系统会自动记住。',
-// [v9.17.4] 改为精准定位 input
-getTarget: () => document.getElementById('taskCategory'),
+text: '已有分类直接列出（按当前任务类型过滤），点选即可；也可以在输入框直接输入新分类。',
+// [内联改造] 圈选分类列表 + 新建输入整体
+getTarget: () => document.getElementById('taskCategoryField'),
 ensure: () => openOnboardingEditTask(getOnboardingEditTaskId()),
 scrollIntoView: true
     },
@@ -8966,44 +8961,16 @@ function showTodayDetails() {
     const todayStr = getLocalDateString(new Date());
     showDayDetails(todayStr);
 }
-function updateCategoryRecommendations(taskType) { /* [v7.22.1] 已改为底部抽屉选择器，此函数保留为空兼容调用 */ }
-function selectCategory(category) { document.getElementById('taskCategory').value = category; /* [v7.16.1] 自动匹配分类颜色并解除该颜色的禁用 */ const existingColor = categoryColors.get(category); if (existingColor) { currentSelectedColor = existingColor; } renderColorSelectors(existingColor || (currentEditingTask ? categoryColors.get(currentEditingTask.category) : null)); }
-
-// [v7.22.1] 任务分类底部抽屉选择器
-function showTaskCategorySelectModal() {
-    const modal = document.getElementById('categorySelectModal');
-    const title = document.getElementById('categorySelectModalTitle');
-    const body = document.getElementById('categorySelectModalBody');
-    const content = modal?.querySelector('.bottom-sheet-content');
-    if (content) { content.classList.remove('slide-close', 'dragging'); content.style.transform = ''; content.style.transition = ''; }
-    initBottomSheetDrag('categorySelectModal', hideCategorySelectModal);
-    title.textContent = '选择任务分类';
-    const taskType = document.getElementById('taskType').value;
-    const isEarnType = ['reward', 'continuous'].includes(taskType);
-    let relevantCategories;
-    if (taskType) {
-        const filteredTasks = tasks.filter(t => { const tIsEarn = ['reward', 'continuous'].includes(t.type); return isEarnType === tIsEarn; });
-        relevantCategories = [...new Set(filteredTasks.map(t => t.category))];
-    } else {
-        relevantCategories = [...new Set(tasks.map(t => t.category))];
-    }
-    const currentValue = document.getElementById('taskCategory').value.trim();
-    let html = '';
-    relevantCategories.forEach(cat => {
-        const color = categoryColors.get(cat) || '#888';
-        html += `<div class="category-select-item ${currentValue === cat ? 'selected' : ''}" data-value="${cat}" onclick="selectTaskCategoryFromSheet(this)">
-            <div class="category-select-color" style="background: ${color};"></div>
-            <div class="category-select-name">${cat}</div>
-        </div>`;
-    });
-    if (!html) html = '<div style="padding:16px;text-align:center;color:var(--text-color-light);">暂无已有分类，请直接输入</div>';
-    body.innerHTML = html;
-    modal.classList.add('show');
-}
-function selectTaskCategoryFromSheet(el) {
-    const cat = el.dataset.value;
-    selectCategory(cat);
-    hideCategorySelectModal();
+function selectCategory(category) {
+    /* [内联改造] 选中已有标签时收起自定义输入 */
+    if (typeof closeCustomCategoryInput === 'function') closeCustomCategoryInput();
+    document.getElementById('taskCategory').value = category;
+    /* [v7.16.1] 自动匹配分类颜色并解除该颜色的禁用 */
+    const existingColor = categoryColors.get(category);
+    if (existingColor) { currentSelectedColor = existingColor; }
+    renderColorSelectors(existingColor || (currentEditingTask ? categoryColors.get(currentEditingTask.category) : null));
+    /* [内联改造] 同步分类 chip 选中态 */
+    if (typeof syncTaskCategoryInlineSelection === 'function') syncTaskCategoryInlineSelection();
 }
 
 // [v7.22.1] 备注 textarea 自适应高度

@@ -393,6 +393,23 @@ powershell -ExecutionPolicy Bypass -File bump-version.ps1 9.44.0
 - Android：WebView 通过 `WebViewAssetLoader` 映射 `https://timebank.local`；新增桥方法同步 `WebAppInterface` 与前端守卫。
 - 删除任何函数前全库搜调用点（历史 `showFieldError` / `__unwrappedDoc` 都因漏搜导致过 `ReferenceError`）。
 
+### 7.1 说明弹窗（统一帮助入口）
+
+**说明弹窗** = 标题旁边那个「?」圆圈按钮点开的统一信息弹窗，唯一实现如下，不要再复制一套：
+
+| 组成 | 位置 | 说明 |
+|---|---|---|
+| 打开 / 关闭 | `showInfoModal(title, content, opts)` / `hideInfoModal()` | `assets/www/js/app-reports.js`（`[v5.2.0]` 起） |
+| DOM 容器 | `#generalInfoModal`，内含 `#generalInfoModalTitle`、`#generalInfoModalContent` | `assets/www/index.html`（`[v5.2.0]` 起） |
+| 可选第 3 参 | `opts = { icon, subtitle }` | 传入后切换为「睡眠报告同款」居中大图标抬头（目前仅「屏幕时间报告」用），不传则保持左标题 / 右关闭 |
+| 触发按钮 | `class="info-button"` 的「?」圆圈按钮 | 与标题同排；设置项里需 `event.stopPropagation()` 防止误触整行 |
+| 主题适配 | `body.glass-mode #generalInfoModal` 等 | `css/main.css` 已覆盖暗色与通透态，弹窗内容无需单独适配 |
+
+规则：
+- **新增任何帮助 / 解释 / 功能说明类内容，一律复用说明弹窗 `showInfoModal`，不要再造新弹窗、新函数或新「?」交互。**
+- 内容用 HTML 字符串直接传给 `content`（内部 `innerHTML` 注入），标题用纯文本。
+- 现有使用场景（示例，非全部）：新手引导（`app-1.js`）、任务类型说明（`app-2.js`）、每日详情 / 习惯戒除 / 习惯养成说明（`app-reports.js`）、睡眠时间管理说明与失败详情（`app-sleep.js`）、获取倍率 / 时间金融 / 利率 / 自动检测 / 屏幕时间报告 / 分类修复等（`app-systems.js`）。
+
 ---
 
 ## 8. 安全
@@ -421,6 +438,7 @@ powershell -ExecutionPolicy Bypass -File bump-version.ps1 9.44.0
 | 同步 | `subscribeAll`, `unsubscribeAll`, `manualSync`, `flushMutationQueue` |
 | 导出 | `exportData`, `loadDataDictionary`, `TB_EXPORT_FIELDS` |
 | 通知 | `TB_NOTIFY_TYPES`, `showNotification` |
+| 说明弹窗 | `showInfoModal`, `hideInfoModal`, `generalInfoModal`, `info-button` |
 | AI | `AI_BRAIN`, `VoiceCommand`, `TimeBot` |
 
 **常用命令**

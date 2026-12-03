@@ -3045,9 +3045,8 @@ function showTaskModal() {
     document.getElementById('submitBtn').textContent = '创建'; 
     document.getElementById('deleteBtn').classList.add('hidden'); 
     document.getElementById('taskForm').reset(); 
-    // [v6.4.0] 重置任务类型选择器
+    // [内联改造] 重置任务类型选择器
     document.getElementById('taskType').value = '';
-    document.getElementById('taskTypeTrigger').textContent = '选择类型';
     document.getElementById('taskNote').value = '';
     // [v7.22.1] 重置备注 textarea 高度
     const noteEl = document.getElementById('taskNote');
@@ -3091,8 +3090,9 @@ function showTaskModal() {
     // [dt-wheel] 表单重置后同步「提醒时间」滚轮显示
     if (typeof __dtwRefresh === 'function') __dtwRefresh('reminderDateTime');
     document.getElementById('taskModal').classList.add('show'); 
+    __taskWheelInstall();
 }
-function hideTaskModal() { document.getElementById('taskModal').classList.remove('show'); clearFormErrors(); }
+function hideTaskModal() { document.getElementById('taskModal').classList.remove('show'); __taskWheelRelease(); clearFormErrors(); }
 function editTask(task) { 
     if (!task) return;
     currentEditingTask = task; 
@@ -3103,13 +3103,8 @@ function editTask(task) {
     const form = document.getElementById('taskForm'); 
     form.taskName.value = task.name; 
     form.taskCategory.value = task.category; 
-    // [v6.4.0] 任务类型回填 - 更新触发器显示和隐藏字段
+    // [内联改造] 任务类型回填 - 由 updateFormForTaskType 同步内联卡片选中态
     document.getElementById('taskType').value = task.type;
-    const taskTypeLabels = {
-        reward: '计次获得', continuous: '计时获得',
-        instant_redeem: '计次消费', continuous_redeem: '计时消费'
-    };
-    document.getElementById('taskTypeTrigger').textContent = taskTypeLabels[task.type] || '选择类型';
     
     populateAppSuggestions();
     const appToggle = document.getElementById('isAppLauncherToggle');
@@ -3224,6 +3219,7 @@ function editTask(task) {
     // [dt-wheel] 回填后同步「提醒时间」滚轮显示
     if (typeof __dtwRefresh === 'function') __dtwRefresh('reminderDateTime');
     document.getElementById('taskModal').classList.add('show'); 
+    __taskWheelInstall();
 }
 
 /**
@@ -3475,13 +3471,15 @@ function updateFormForTaskType() {
     const multiplierLabel = document.querySelector('#multiplierGroup .form-label');
     if (multiplierLabel) {
         if (taskType === 'continuous_redeem') {
-            multiplierLabel.textContent = '消耗倍率 *';
+            multiplierLabel.textContent = '消费倍率 *';
         } else {
             multiplierLabel.textContent = '获得倍率 *';
         }
     }
     
-    updateCategoryRecommendations(taskType);
+    // [内联改造] 同步四型卡片选中态，并按当前类型刷新分类列表
+    syncTaskTypeInlineSelection(taskType);
+    renderTaskCategoryInline();
     // [v7.25.6] 恢复备注输入框状态（上面的 *Group 全隐藏会误伤它）
     const noteToggleState = document.getElementById('isTaskNoteToggle');
     if (noteToggleState && noteToggleState.checked) {
@@ -3492,6 +3490,125 @@ function updateFormForTaskType() {
     if (bgToggleState && bgToggleState.checked) {
         document.getElementById('taskBgInputGroup').classList.remove('hidden');
     }
+}
+// [内联改造] 任务分类内联列表：按获得/消费组过滤已有分类
+function getTaskCategoriesForType(taskType) {
+    const isEarnType = ['reward', 'continuous'].includes(taskType);
+    const relevantTasks = taskType
+        ? tasks.filter(t => ['reward', 'continuous'].includes(t.type) === isEarnType)
+        : tasks;
+    return [...new Set(relevantTasks.map(t => t.category).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, 'zh-Hans'));
+}
+let __categoryCustomPrevValue = '';
+let __categoryCustomCommitTimer = null;
+function isExistingCategory(value) {
+    return !!value && (categoryColors.has(value) || tasks.some(t => t.category === value));
+}
+function renderTaskCategoryInline() {
+    const list = document.getElementById('taskCategoryInlineList');
+    if (!list) return;
+    cancelCustomCategoryCommit();
+    const taskType = document.getElementById('taskType').value;
+    const categories = getTaskCategoriesForType(taskType);
+    const chips = categories.map(cat => {
+        const color = categoryColors.get(cat) || '#888';
+        return `<button type="button" class="category-chip" data-value="${escapeHtml(cat)}" onclick="selectCategory(this.dataset.value)">
+            <span class="category-chip-color" style="background:${color};"></span>
+            <span>${escapeHtml(cat)}</span>
+        </button>`;
+    }).join('');
+    list.innerHTML = `${chips}
+        <button type="button" class="category-chip category-chip-custom" id="taskCategoryCustomChip" onclick="openCustomCategoryInput()">
+            <span class="category-chip-plus">+</span><span id="taskCategoryCustomChipText">自定义</span>
+        </button>
+        <input type="text" id="taskCategoryCustomInput" class="category-chip-input hidden" placeholder="输入新分类" oninput="onCustomCategoryInput()" onkeydown="onCustomCategoryKeydown(event)" onblur="onCustomCategoryBlur()">
+    `;
+    syncTaskCategoryInlineSelection();
+}
+function syncTaskCategoryInlineSelection() {
+    const value = (document.getElementById('taskCategory')?.value || '').trim();
+    let matched = false;
+    document.querySelectorAll('#taskCategoryInlineList .category-chip[data-value]').forEach(chip => {
+        const selected = chip.dataset.value === value;
+        chip.classList.toggle('selected', selected);
+        if (selected) matched = true;
+    });
+    const customChip = document.getElementById('taskCategoryCustomChip');
+    const customText = document.getElementById('taskCategoryCustomChipText');
+    if (customChip && customText) {
+        const isCustom = !!value && !matched;
+        customChip.classList.toggle('selected', isCustom);
+        customText.textContent = isCustom ? value : '自定义';
+    }
+    const customInput = document.getElementById('taskCategoryCustomInput');
+    if (customInput) {
+        customInput.classList.toggle('selected', !customInput.classList.contains('hidden') && !!value && !matched);
+    }
+}
+function openCustomCategoryInput() {
+    const chip = document.getElementById('taskCategoryCustomChip');
+    const input = document.getElementById('taskCategoryCustomInput');
+    if (!chip || !input) return;
+    cancelCustomCategoryCommit();
+    __categoryCustomPrevValue = (document.getElementById('taskCategory').value || '').trim();
+    chip.classList.add('hidden');
+    input.classList.remove('hidden');
+    input.value = __categoryCustomPrevValue && !isExistingCategory(__categoryCustomPrevValue)
+        ? __categoryCustomPrevValue
+        : '';
+    /* 必须在点击手势内同步 focus，安卓 WebView 才会弹出软键盘 */
+    input.focus();
+    setTimeout(() => { if (document.activeElement !== input) input.focus(); }, 80);
+}
+function onCustomCategoryInput() {
+    const input = document.getElementById('taskCategoryCustomInput');
+    if (!input) return;
+    const value = input.value.trim();
+    document.getElementById('taskCategory').value = value;
+    const existingColor = value ? categoryColors.get(value) : null;
+    if (existingColor) {
+        currentSelectedColor = existingColor;
+        renderColorSelectors(existingColor);
+    }
+    syncTaskCategoryInlineSelection();
+}
+function onCustomCategoryKeydown(event) {
+    if (event.key === 'Enter') {
+        event.preventDefault();
+        commitCustomCategory();
+    } else if (event.key === 'Escape') {
+        event.preventDefault();
+        document.getElementById('taskCategory').value = __categoryCustomPrevValue || '';
+        closeCustomCategoryInput();
+        syncTaskCategoryInlineSelection();
+    }
+}
+function onCustomCategoryBlur() {
+    cancelCustomCategoryCommit();
+    __categoryCustomCommitTimer = setTimeout(commitCustomCategory, 120);
+}
+function cancelCustomCategoryCommit() {
+    if (__categoryCustomCommitTimer) {
+        clearTimeout(__categoryCustomCommitTimer);
+        __categoryCustomCommitTimer = null;
+    }
+}
+function closeCustomCategoryInput() {
+    cancelCustomCategoryCommit();
+    const chip = document.getElementById('taskCategoryCustomChip');
+    const input = document.getElementById('taskCategoryCustomInput');
+    if (input) input.classList.add('hidden');
+    if (chip) chip.classList.remove('hidden');
+}
+function commitCustomCategory() {
+    cancelCustomCategoryCommit();
+    const input = document.getElementById('taskCategoryCustomInput');
+    if (!input || input.classList.contains('hidden')) return;
+    const value = input.value.trim();
+    document.getElementById('taskCategory').value = value || __categoryCustomPrevValue || '';
+    closeCustomCategoryInput();
+    syncTaskCategoryInlineSelection();
 }
 // [v9.44.0] 计时获得「设置目标」开关
 function toggleGoalSettings(forceState) {
@@ -3507,7 +3624,67 @@ function toggleGoalSettings(forceState) {
         const bonusInput = document.getElementById('bonusReward');
         if (targetInput) targetInput.value = '';
         if (bonusInput) bonusInput.value = '';
+        __taskTimePaint();
     }
+}
+
+// [v9.44.0] 任务时长数字滚轮（复用 app-sleep.js 的 sdp 长按滚轮）
+// 值仍以「分钟」写回原有 hidden input，保存 / 校验链路不变；滚轮只负责小时与分钟的读写与显示。
+const __TASK_TIME_FIELDS = {
+    taskFixed: 'fixedTime',
+    taskConsume: 'consumeTime',
+    taskTarget: 'targetTime',
+    taskBonus: 'bonusReward'
+};
+function __taskTimeTotal(scene) {
+    const input = document.getElementById(__TASK_TIME_FIELDS[scene]);
+    const v = input ? parseFloat(input.value) : 0;
+    return isNaN(v) ? 0 : Math.max(0, Math.round(v));
+}
+function __taskTimePaint() {
+    Object.keys(__TASK_TIME_FIELDS).forEach((scene) => {
+        const total = __taskTimeTotal(scene);
+        const h = Math.floor(total / 60);
+        const m = total % 60;
+        document.querySelectorAll('.sdp-field[data-sdp-scene="' + scene + '"] .sdp-num[data-sdp-unit="h"]').forEach((el) => {
+            const t = String(h);
+            if (el.textContent !== t) el.textContent = t;
+        });
+        document.querySelectorAll('.sdp-field[data-sdp-scene="' + scene + '"] .sdp-num[data-sdp-unit="m"]').forEach((el) => {
+            const t = String(m);
+            if (el.textContent !== t) el.textContent = t;
+        });
+    });
+}
+const __TASK_WHEEL_CTX = {
+    spec(mode, scene, unit) {
+        return unit === 'h' ? { min: 0, max: 99, step: 1 } : { min: 0, max: 59, step: 1 };
+    },
+    value(mode, scene, unit) {
+        const total = __taskTimeTotal(scene);
+        return unit === 'h' ? Math.floor(total / 60) : total % 60;
+    },
+    write(mode, scene, unit, v) {
+        const total = __taskTimeTotal(scene);
+        let h = Math.floor(total / 60);
+        let m = total % 60;
+        if (unit === 'h') h = v; else m = v;
+        const input = document.getElementById(__TASK_TIME_FIELDS[scene]);
+        if (input) input.value = String(h * 60 + m);
+        __taskTimePaint();
+    },
+    paint() { __taskTimePaint(); }
+};
+function __taskWheelInstall() {
+    if (typeof __sdpUseContext !== 'function' || typeof __sdpBindDigits !== 'function') return;
+    __sdpUseContext(__TASK_WHEEL_CTX);
+    const host = document.getElementById('taskModal');
+    if (host) __sdpBindDigits(host);
+    __taskTimePaint();
+}
+function __taskWheelRelease() {
+    if (typeof __sdpAbort === 'function') __sdpAbort();
+    if (typeof __sdpUseContext === 'function') __sdpUseContext(null);
 }
 // [v7.24.0] 任务备注开关切换
 function toggleTaskNoteInput(forceState) {
@@ -3920,7 +4097,7 @@ function toggleHabitSettings(forceState) {
     document.getElementById('habitSettingsGroup').classList.toggle('hidden', !isHabit); 
     document.getElementById('habitSettingsGroup').style.marginBottom = isHabit ? '24px' : '0';
     const fixedTimeLabel = document.getElementById('fixedTimeLabel'); 
-    if(fixedTimeLabel) fixedTimeLabel.textContent = isHabit ? '基础奖励 (分钟) *' : '奖励时间 (分钟) *'; 
+    if(fixedTimeLabel) fixedTimeLabel.textContent = isHabit ? '基础奖励 *' : '获得时间 *'; 
     toggleRecurringReminderVisibility(); 
 }
 function toggleReminderSettings(forceState) { 
@@ -3941,14 +4118,68 @@ function toggleRecurringReminderVisibility() {
     }
 }
 
-// [v6.4.0] 任务类型弹窗控制函数
-function showTaskTypeModal() {
-    const currentValue = document.getElementById('taskType').value;
-    // 更新选中状态
-    document.querySelectorAll('#taskTypeModal .task-type-option').forEach(opt => {
-        opt.classList.toggle('selected', opt.dataset.value === currentValue);
+// [内联改造] 任务类型直接选择 + 说明弹窗
+function selectTaskTypeInline(optionEl) {
+    const value = optionEl.dataset.value;
+    document.getElementById('taskType').value = value;
+    syncTaskTypeInlineSelection(value);
+    updateFormForTaskType();
+}
+function syncTaskTypeInlineSelection(value) {
+    document.querySelectorAll('#taskTypeInline .task-type-option').forEach(opt => {
+        const selected = opt.dataset.value === value;
+        opt.classList.toggle('selected', selected);
+        opt.setAttribute('aria-checked', selected ? 'true' : 'false');
     });
-    document.getElementById('taskTypeModal').classList.add('show');
+}
+function showTaskTypeInfoModal() {
+    showInfoModal('🧩 任务类型说明', `
+<div style="text-align: left; font-size: 0.9rem; line-height: 1.8;">
+    <p style="margin-bottom: 12px; color: var(--text-color-light);">
+        任务类型只决定「怎么计时、怎么结算」；习惯与目标是叠加能力，不改变类型。
+    </p>
+
+    <p style="margin-bottom: 8px;"><strong style="color: var(--color-earn);">🟢 获得任务</strong></p>
+    <div style="margin-bottom: 16px; padding-left: 8px; color: var(--text-color-light);">
+        <div style="margin-bottom: 10px;">
+            <strong style="color: var(--text-color);">🎯 计次获得</strong><br>
+            完成一次获得固定时间，适合喝水、刷牙、打电话等短动作。<br>
+            <span style="font-size: 0.85rem; opacity: 0.8;">没有单次目标；可开习惯，按周期完成次数打卡。</span>
+        </div>
+        <div>
+            <strong style="color: var(--text-color);">⏱️ 计时获得</strong><br>
+            按实际时长 × 倍率获得时间，适合学习、工作、运动等持续动作。<br>
+            <span style="font-size: 0.85rem; opacity: 0.8;">可开「设置目标」，达到目标再拿额外奖励；可开习惯；长按开始可设本次目标，但只影响进度/提示/闹钟，不影响奖励与习惯。</span>
+        </div>
+    </div>
+
+    <p style="margin-bottom: 8px;"><strong style="color: var(--color-spend);">🔴 消费任务</strong></p>
+    <div style="margin-bottom: 16px; padding-left: 8px; color: var(--text-color-light);">
+        <div style="margin-bottom: 10px;">
+            <strong style="color: var(--text-color);">💳 计次消费</strong><br>
+            兑换一次扣除固定时间，适合一杯奶茶、一集剧等按次消费。<br>
+            <span style="font-size: 0.85rem; opacity: 0.8;">可开习惯戒除，按配额控制周期次数。</span>
+        </div>
+        <div>
+            <strong style="color: var(--text-color);">⏳ 计时消费</strong><br>
+            按实际时长 × 倍率扣除时间，适合游戏、刷视频等持续消费。<br>
+            <span style="font-size: 0.85rem; opacity: 0.8;">可开习惯戒除，支持配额或动态倍率。</span>
+        </div>
+    </div>
+
+    <p style="margin-bottom: 8px;"><strong>📌 怎么选</strong></p>
+    <ul style="margin-bottom: 12px; padding-left: 20px; color: var(--text-color-light);">
+        <li>一次动作、收益固定 → 计次获得</li>
+        <li>持续投入、按时长结算 → 计时获得</li>
+        <li>一次兑换、消耗固定 → 计次消费</li>
+        <li>持续娱乐、按时长扣减 → 计时消费</li>
+    </ul>
+
+    <p style="font-size: 0.85rem; color: var(--text-color-light); opacity: 0.8; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color);">
+        提示：修改任务类型会清空不适用的配置；「设置目标」只属于计时获得，习惯是独立能力。
+    </p>
+</div>
+    `);
 }
 
 // [v6.5.0] 习惯周期滑块切换（替代下拉框）
@@ -4128,32 +4359,6 @@ function calculateDynamicMultiplierSpend(quotaSeconds, usedSeconds, rawSeconds, 
     return Math.max(Math.floor(multiplier * integral), Math.floor(minSpend));
 }
 
-function hideTaskTypeModal() {
-    document.getElementById('taskTypeModal').classList.remove('show');
-}
-
-function selectTaskType(optionEl) {
-    const value = optionEl.dataset.value;
-    const nameEl = optionEl.querySelector('.task-type-option-name');
-    const name = nameEl ? nameEl.textContent : value;
-    
-    // 更新隐藏字段和触发器
-    document.getElementById('taskType').value = value;
-    document.getElementById('taskTypeTrigger').textContent = name;
-    
-    // 更新选中状态
-    document.querySelectorAll('#taskTypeModal .task-type-option').forEach(opt => {
-        opt.classList.remove('selected');
-    });
-    optionEl.classList.add('selected');
-    
-    // 关闭弹窗
-    hideTaskTypeModal();
-    
-    // 触发表单更新
-    updateFormForTaskType();
-
-}
 
 // [v5.2.1] 开启关联应用时申请使用情况访问权限
 async function toggleAppLauncherSettings(forceState) {
@@ -4426,7 +4631,7 @@ function updateRewardCardDesc(element) {
         descEl.textContent = `第 ${start} 期起获得 期数 × ${value} 分钟`;
     }
 }
-function setTimePreset(fieldId, seconds) { document.getElementById(fieldId).value = seconds; }
+function setTimePreset(fieldId, seconds) { const el = document.getElementById(fieldId); if (el) el.value = seconds; if (typeof __taskTimePaint === 'function') __taskTimePaint(); }
 function setMultiplierPreset(value) { document.getElementById('multiplier').value = value; }
 
 // [v3.18.0] Updated saveTask to include targetCountInPeriod
@@ -4477,7 +4682,7 @@ async function saveTask(event) {
     formData.goal = null;
     switch (formData.type) {
         case 'reward':
-            formData.fixedTime = Math.round(parseAndValidate('fixedTime', '奖励时间', true) * 60);
+            formData.fixedTime = Math.round(parseAndValidate('fixedTime', '获得时间', true) * 60);
             break;
         case 'instant_redeem':
             formData.consumeTime = Math.round(parseAndValidate('consumeTime', '消费时间', true) * 60);

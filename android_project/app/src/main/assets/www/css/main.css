@@ -2991,37 +2991,43 @@
             font-weight: 500;
         }
         
-        /* [v6.4.0] 任务类型选择弹窗样式 */
-        #taskTypeModal { z-index: 2100 !important; }
-        .task-type-section { margin-bottom: var(--space-lg); }
-        .task-type-group-label {
-            font-size: 0.85rem;
-            font-weight: 600;
-            color: var(--text-color-light);
-            margin-bottom: var(--space-sm);
-            padding-left: 4px;
+        /* [内联改造] 任务类型四型卡片 + 任务分类内联选择 */
+        .task-type-inline { display: flex; flex-direction: column; gap: 8px; }
+        .task-type-inline-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 6px;
         }
         .task-type-option {
             display: flex;
             align-items: center;
-            gap: var(--space-md);
-            padding: var(--space-md);
+            justify-content: center;
+            flex-direction: column;
+            gap: 4px;
+            width: 100%;
+            padding: 10px 4px;
+            min-height: 64px;
             border-radius: 10px;
             cursor: pointer;
-            margin-bottom: var(--space-sm);
             background: var(--btn-secondary-bg);
             border: 2px solid transparent;
+            color: var(--text-color);
+            font-family: inherit;
+            font-size: 1rem;
             transition: all 0.2s ease;
+            -webkit-appearance: none;
+            appearance: none;
             -webkit-tap-highlight-color: transparent;
+            position: relative;
+            text-align: center;
         }
-        .task-type-option:last-child { margin-bottom: 0; }
         @media (hover: hover) and (pointer: fine) {
-            .task-type-option:hover { 
+            .task-type-option:hover {
                 border-color: var(--color-primary);
                 background: rgba(var(--color-primary-rgb), 0.08);
             }
         }
-        .task-type-option:active { 
+        .task-type-option:active {
             border-color: var(--color-primary);
             background: rgba(var(--color-primary-rgb), 0.08);
         }
@@ -3029,10 +3035,102 @@
             border-color: var(--color-primary);
             background: rgba(var(--color-primary-rgb), 0.12);
         }
-        .task-type-option-icon { font-size: 1.5rem; width: 40px; text-align: center; }
-        .task-type-option-info { flex: 1; }
-        .task-type-option-name { font-weight: 600; font-size: 0.95rem; margin-bottom: 2px; }
-        .task-type-option-desc { font-size: 0.8rem; color: var(--text-color-light); }
+        .task-type-option.selected::after {
+            content: '✓';
+            position: absolute;
+            top: 3px;
+            right: 5px;
+            font-size: 0.65rem;
+            font-weight: 700;
+            color: var(--color-primary);
+        }
+        .task-type-option-icon { font-size: 1.2rem; line-height: 1; width: auto; text-align: center; flex-shrink: 0; }
+        .task-type-option-name { font-weight: 600; font-size: 0.8rem; white-space: nowrap; }
+        .task-type-info-link {
+            border: none;
+            background: transparent;
+            color: var(--color-primary);
+            font-family: inherit;
+            font-size: 0.8rem;
+            font-weight: 500;
+            padding: 2px 4px;
+            cursor: pointer;
+            -webkit-appearance: none;
+            appearance: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .task-type-info-link:active { opacity: 0.6; }
+
+        .category-inline-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            max-height: 132px;
+            overflow-y: auto;
+            padding: 2px 2px 4px;
+            margin-bottom: 8px;
+            overscroll-behavior: contain;
+        }
+        .category-chip-input {
+            min-width: 120px;
+            padding: 6px 10px;
+            border-radius: 999px;
+            background: var(--input-bg);
+            border: 1.5px solid var(--color-primary);
+            color: var(--text-color);
+            font-family: inherit;
+            font-size: 0.85rem;
+            outline: none;
+        }
+        .category-chip-input::placeholder { color: var(--text-color-light); }
+        .category-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 10px;
+            border-radius: 999px;
+            background: var(--btn-secondary-bg);
+            border: 1.5px solid transparent;
+            color: var(--text-color);
+            font-family: inherit;
+            font-size: 0.85rem;
+            cursor: pointer;
+            -webkit-appearance: none;
+            appearance: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .category-chip.selected {
+            border-color: var(--color-primary);
+            background: rgba(var(--color-primary-rgb), 0.12);
+            font-weight: 600;
+        }
+        .category-chip-color {
+            width: 10px;
+            height: 10px;
+            border-radius: 2px; /* [v9.44.0] 分类颜色统一为方形色块 */
+            flex-shrink: 0;
+        }
+        .category-chip-plus {
+            font-weight: 700;
+            color: var(--color-primary);
+        }
+        /* [v9.44.0] 任务时长数字滚轮（复用 sdp 长按滚轮：小时 + 分钟） */
+        .task-time-wheel {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            min-height: 42px;
+            padding: 0 4px;
+        }
+        .task-time-wheel .sdp-field {
+            width: auto;
+            flex: 0 0 auto;
+        }
+        .task-time-unit {
+            font-size: 0.85rem;
+            color: var(--text-color-light);
+            margin-right: 10px;
+        }
         /* 通透模式 */
         body.glass-mode .task-type-option {
             background: rgba(255, 255, 255, 0.1) !important;
@@ -3047,9 +3145,24 @@
             border-color: var(--color-primary) !important;
             background: rgba(var(--color-primary-rgb), 0.25) !important;
         }
-        body.glass-mode .task-type-group-label { color: rgba(255,255,255,0.7); }
         body.glass-mode .task-type-option-name { color: white; text-shadow: 0 1px 2px rgba(0,0,0,0.35); }
-        body.glass-mode .task-type-option-desc { color: rgba(255,255,255,0.78); }
+        body.glass-mode .task-type-info-link { color: white; text-shadow: 0 1px 2px rgba(0,0,0,0.35); }
+        body.glass-mode .category-chip {
+            background: rgba(255, 255, 255, var(--g2-bg)) !important;
+            border-color: rgba(255, 255, 255, var(--g2-border));
+            color: white;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.35);
+        }
+        body.glass-mode .category-chip.selected {
+            border-color: var(--color-primary);
+            background: rgba(var(--color-primary-rgb), 0.25) !important;
+        }
+        body.glass-mode .category-chip-input {
+            background: rgba(255, 255, 255, var(--g2-bg)) !important;
+            border-color: var(--color-primary);
+            color: white;
+        }
+        body.glass-mode .category-chip-input::placeholder { color: rgba(255,255,255,0.65); }
         /* [v6.4.1] 戒除习惯奖励小字通透模式适配 */
         body.glass-mode .reward-desc-text { color: rgba(255,255,255,0.7); }
         
@@ -3179,7 +3292,7 @@
         }
         .category-header:active { background: rgba(255, 255, 255, 1); }
         .category-info { display: flex; align-items: center; gap: var(--space-md); }
-        .category-color { width: 12px; height: 12px; border-radius: 50%; }
+        .category-color { width: 12px; height: 12px; border-radius: 3px; } /* [v9.44.0] 分类颜色统一为方形色块 */
         .category-name { font-weight: 600; font-size: 0.95rem; }
         .category-count { color: var(--text-color-light); font-size: 0.85rem; }
         /* [v7.29.0] 分类重命名编辑按钮 */
@@ -5213,18 +5326,39 @@
             line-height: 1.4;
         }
 
-        .color-selector { display: grid; grid-template-columns: repeat(8, 1fr); gap: var(--space-sm); }
-        .color-swatch { width: 100%; padding-bottom: 100%; border-radius: 50%; cursor: pointer; position: relative; border: 2px solid transparent; }
+        /* [v9.44.0] 分类颜色：相连正方形色块 · 单行显示 */
+        .color-selector {
+            display: flex;
+            flex-wrap: nowrap;
+            gap: 0;
+            width: 100%;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .color-swatch {
+            flex: 1 1 0;
+            min-width: 0;
+            border-radius: 0;
+            cursor: pointer;
+            position: relative;
+        }
+        /* 正方形：用伪元素撑高（padding 百分比按父宽计算），兼容旧版 WebView */
+        .color-swatch::before {
+            content: '';
+            display: block;
+            width: 100%;
+            padding-bottom: 100%;
+        }
         /* [v5.4.0] 仅桌面端启用 hover，移动端用 active */
         @media (hover: hover) and (pointer: fine) {
-            .color-swatch:hover { transform: scale(1.1); }
+            .color-swatch:hover { filter: brightness(1.08); }
         }
-        .color-swatch:active { transform: scale(0.95); }
-        .color-swatch.selected { border-color: var(--color-primary); box-shadow: 0 0 0 2px var(--color-primary); }
+        .color-swatch:active { filter: brightness(0.92); }
+        .color-swatch.selected { box-shadow: inset 0 0 0 2px var(--color-primary); }
         .color-swatch.disabled { cursor: not-allowed; opacity: 0.45; }
         .color-swatch.disabled .checkmark { display: block; font-size: 0.6rem; color: rgba(255,255,255,0.95); text-shadow: 0 0 2px rgba(0,0,0,0.5); }
         .color-swatch.disabled.selected { opacity: 1; }
-        .color-swatch .checkmark { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: white; font-size: 1rem; }
+        .color-swatch .checkmark { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: white; font-size: 0.7rem; text-shadow: 0 0 2px rgba(0,0,0,0.45); }
         .color-swatch.selected .checkmark { display: block; }
 
         /* [v9.45.3] 弹窗底部按钮 · 全项目唯一规格

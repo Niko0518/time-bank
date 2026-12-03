@@ -6,7 +6,8 @@
  *
  * 环境变量（在 CloudBase 控制台配置）：
  *   AI_PROVIDER          - 默认: cloudbase (可选: minimax, deepseek, kimi, gemini, openai)
- *   CLOUDBASE_AI_API_KEY - CloudBase AI 服务端 API Key（必配；v9.37.0 起已移除内置硬编码 Key）
+ *   CLOUDBASE_AI_API_KEY - CloudBase AI 服务端 API Key（文本模型通道必配；v9.37.0 起已移除内置硬编码 Key）
+ *   TB_IMAGE_ENV_ID      - 生图资源包所在环境 ID（默认 ai-inspire-plan-d4fdmr8p7a0baca4；小程序成长计划生图额度）
  *   TB_CLIENT_KEY        - 客户端共享密钥（配置后启用入口校验，防公开 HTTP 触发被滥用）
  *   MINIMAX_API_KEY      - MiniMax (MiniMax) API 密钥
  *   DEEPSEEK_API_KEY     - DeepSeek API 密钥
@@ -275,11 +276,28 @@ const AI_CONFIG = {
 };
 
 // ============================================================
-// [v9.36.0] 任务卡片背景图生成：CloudBase 资源点 hunyuan-image（替代 MiniMax image-01）
-// 背景：文生图原走 MiniMax 需用户自填 Key；改用环境套餐内资源点，零边际成本。
-// 仅 Node SDK 支持生图（ai.createImageModel），故把生图逻辑收编云函数。
+// [v9.44.x] 任务卡片背景图生成：Hy-Image-3.5-preview（小程序成长计划生图资源包）
+// 背景：旧模型 HY-Image-3.0-Plus-4090-Tob-v1.0、HY-Image-v3.0-I2I-ToB-v1.0.1 已于 2026-12-01 下线。
+// 新模型使用 cloudbase provider + Chat/Messages 协议；生图资源包仅允许
+// 小程序基础库 / 小程序云函数（云托管）/ 云开发控制台三类来源调用，
+// 因此继续收编在云函数内执行（Web 前端不直连），并显式指定资源包所在环境。
 // 大数据量经 HTTP 网关有体积/耗时限制（见 ASR 的 413 教训），因此在云函数内直接上传云存储，
 // 只回传 downloadUrl，避免 base64 在网关往返。
+// ============================================================
+const IMAGE_MODEL = 'hy-image-v3.5-preview';
+// 资源包所在环境（微信云开发 ai-inspire-plan）；可用环境变量覆盖，便于换环境/本地调试
+const IMAGE_ENV_ID = process.env.TB_IMAGE_ENV_ID || 'ai-inspire-plan-d4fdmr8p7a0baca4';
+
+let imageApp = null;
+function getImageApp() {
+  if (!imageApp) {
+    // 生图耗时通常 10~30 秒，node-sdk 默认请求超时仅 15 秒，必须显式放宽；
+    // 110 秒与前端 callViaHTTP 的生图超时保持一致。
+    imageApp = cloud.init({ env: IMAGE_ENV_ID, timeout: 110000 });
+  }
+  return imageApp;
+}
+
 async function handleGenerateTaskImage(uid, data) {
   const taskInfo = (data && data.taskInfo) || {};
   const name = (taskInfo.name || '').trim();
@@ -307,49 +325,43 @@ async function handleGenerateTaskImage(uid, data) {
 
   console.log(`[timebankAI] 生成任务背景图 - 用户: ${uid.substring(0, 8)}..., 任务: ${name}, prompt长度: ${imagePrompt.length}`);
 
-  // 生图（[v9.37.3] 修复线上 404）
-  // 根因：@cloudbase/ai@2.30.0 的 createImageModel('hunyuan-image') 把请求打到
-  //   https://<env>.api.tcloudbasegateway.com/v1/hunyuan-image/images/ar/generations
-  //   缺少 /ai 前缀 → 网关直接返回 "404 page not found"（实测 224ms 秒拒）。
-  // 实测正确路径为 /v1/ai/hunyuan-image/images/generations，故改为直连网关（Bearer = 云函数环境变量里的服务端 Key），
-  // 不再依赖 SDK 的路径解析；并把网关的精确错误码翻译成可操作的中文提示。
-  const aiKey = process.env.CLOUDBASE_AI_API_KEY || '';
-  if (!aiKey) return { code: 503, message: '生图通道未配置：云函数缺少 CLOUDBASE_AI_API_KEY' };
-  const envId = process.env.TCB_ENV || process.env.SCF_NAMESPACE || 'cloud1-8gvjsmyd7860b4a3';
-  const imageEndpoint = `https://${envId}.api.tcloudbasegateway.com/v1/ai/hunyuan-image/images/generations`;
-
+  // 生图（[v9.44.x] 旧模型下线，改用 Hy-Image-3.5-preview）
+  // 旧实现直连 /v1/ai/hunyuan-image/images/generations（HY-Image-3.0），该模型已废弃；
+  // 新模型必须走 cloudbase provider 的 Chat/Messages 协议，且只能由云函数/云托管等
+  // 受支持的来源调用（Web 浏览器不支持直连），故改为 Node SDK 调用。
   let genRes = null;
   try {
-    const imgReq = await axios.post(imageEndpoint, {
-      model: 'HY-Image-3.0-Plus-4090-Tob-v1.0',
-      prompt: imagePrompt,
+    const imageModel = getImageApp().ai().createImageModel('cloudbase');
+    genRes = await imageModel.generateImage({
+      model: IMAGE_MODEL,
       size: '1024x1024',
-      revise: { value: false }
-    }, {
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${aiKey}` },
-      timeout: 110000
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: imagePrompt }] }
+      ]
     });
-    genRes = imgReq.data;
   } catch (e) {
-    const st = (e && e.response && e.response.status) || 0;
-    const body = (e && e.response && e.response.data) || {};
-    const code = (body && body.code) || ('HTTP_' + st);
-    const detail = typeof body === 'string' ? body : JSON.stringify(body);
-    console.error(`[timebankAI] 生图失败 - status=${st}, code=${code}, body=${String(detail).slice(0, 300)}`);
-    if (code === 'EXCEED_TOKEN_QUOTA_LIMIT') {
-      return { code: 429, message: 'AI 生图额度已用尽：请到云开发控制台「AI+ → 图像模型」查看额度，或购买资源包/升级套餐' };
+    const status = (e && (e.status || e.statusCode)) || 0;
+    const code = (e && (e.code || e.errCode)) || ('HTTP_' + status);
+    console.error(`[timebankAI] 生图失败 - status=${status}, code=${code}, message=${(e && e.message) || ''}`);
+    if (code === 'EXCEED_TOKEN_QUOTA_LIMIT' || status === 429) {
+      return { code: 429, message: 'AI 生图额度已用尽：请到微信云开发控制台确认「小程序成长计划」生图额度，或购买资源包' };
     }
-    if (code === 'AI_MODEL_NOT_SUPPORTED') {
-      return { code: 403, message: '当前环境未开通该生图模型：请到云开发控制台 AI+ 开通「腾讯生图」' };
+    if (code === 'AI_MODEL_NOT_SUPPORTED' || code === 'MODEL_NOT_ENABLED') {
+      return { code: 403, message: '当前环境未开通 hy-image-v3.5-preview：请到云开发控制台 AI+ 开通该生图模型' };
     }
-    return { code: 502, message: `生图失败（${code}）：` + ((body && body.message) || (e && e.message) || '未知错误') };
+    return { code: 502, message: `生图失败（${code}）：` + ((e && e.message) || '未知错误') };
   }
 
-  // 生成 URL（仅 24h 有效）→ 下载字节 → 上传云存储持久化 → 回传永久链接
-  // [v9.37.3] 兼容两种返回结构：{ data: [{ url }] }（网关原始）与 [{ url }]（SDK 包装）
-  const firstImg = Array.isArray(genRes) ? genRes[0]
-    : (genRes && Array.isArray(genRes.data) ? genRes.data[0] : null);
-  const url = firstImg && firstImg.url;
+  if (genRes && genRes.error) {
+    const err = genRes.error || {};
+    console.error(`[timebankAI] 生图接口返回错误: ${JSON.stringify(err).slice(0, 300)}`);
+    return { code: 502, message: `生图失败（${err.code || 'UNKNOWN'}）：${err.message || '未知错误'}` };
+  }
+
+  // 新模型返回 { choices: [{ delta: { image: { url, width, height } } }] }，URL 仅 12 小时有效
+  const firstChoice = genRes && Array.isArray(genRes.choices) ? genRes.choices[0] : null;
+  const image = firstChoice && firstChoice.delta && firstChoice.delta.image;
+  const url = image && image.url;
   if (!url) {
     console.error('[timebankAI] 生图接口未返回图片地址:', JSON.stringify(genRes).substring(0, 500));
     return { code: 500, message: '生图服务未返回图片地址' };
@@ -450,7 +462,7 @@ exports.main = async (event, context) => {
         return await handleASR(uid, data);
 
       case 'generateTaskImage':
-        // [v9.36.0] 任务卡片背景图生成：CloudBase 资源点 hunyuan-image（零边际成本，替代 MiniMax）
+        // [v9.44.x] 任务卡片背景图生成：Hy-Image-3.5-preview（小程序成长计划生图资源包）
         return await handleGenerateTaskImage(uid, data);
 
       case 'generateReport':

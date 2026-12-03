@@ -2834,50 +2834,6 @@
         <button class="tab-button" data-tab="settings" onclick="switchTab('settings', event)"> <div class="tab-icon">⚙️</div> <div>设置</div> </button>
     </div>
 
-    <!-- [v6.4.0] 任务类型选择弹窗 -->
-    <div class="modal" id="taskTypeModal">
-        <div class="modal-content" style="max-width: 360px;">
-            <div class="modal-header">
-                <div class="modal-title">选择任务类型</div>
-                <button class="close-btn" onclick="hideTaskTypeModal()">×</button>
-            </div>
-            <div class="task-type-section">
-                <div class="task-type-group-label">🟢 获得任务</div>
-                <div class="task-type-option" data-value="reward" onclick="selectTaskType(this)">
-                    <div class="task-type-option-icon">🎯</div>
-                    <div class="task-type-option-info">
-                        <div class="task-type-option-name">计次获得</div>
-                        <div class="task-type-option-desc">完成一次获得固定时间</div>
-                    </div>
-                </div>
-                <div class="task-type-option" data-value="continuous" onclick="selectTaskType(this)">
-                    <div class="task-type-option-icon">⏱️</div>
-                    <div class="task-type-option-info">
-                        <div class="task-type-option-name">计时获得</div>
-                        <div class="task-type-option-desc">按实际时长×倍率获得时间</div>
-                    </div>
-                </div>
-            </div>
-            <div class="task-type-section">
-                <div class="task-type-group-label">🔴 消费任务</div>
-                <div class="task-type-option" data-value="instant_redeem" onclick="selectTaskType(this)">
-                    <div class="task-type-option-icon">💳</div>
-                    <div class="task-type-option-info">
-                        <div class="task-type-option-name">计次消费</div>
-                        <div class="task-type-option-desc">兑换一次消费固定时间</div>
-                    </div>
-                </div>
-                <div class="task-type-option" data-value="continuous_redeem" onclick="selectTaskType(this)">
-                    <div class="task-type-option-icon">⏳</div>
-                    <div class="task-type-option-info">
-                        <div class="task-type-option-name">计时消费</div>
-                        <div class="task-type-option-desc">按实际时长×倍率消费时间</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <!-- [v6.4.0] 分类选择弹窗（底部抽屉式） -->
     <div class="modal bottom-sheet-modal" id="categorySelectModal">
         <div class="bottom-sheet-content">
@@ -2929,20 +2885,40 @@
             </div>
             <form id="taskForm" onsubmit="saveTask(event)">
                  <div class="form-group"> <label class="form-label">任务名称 *</label> <input type="text" id="taskName" class="form-input" placeholder="输入任务名称" required> <div class="error-message" id="taskNameError"></div> </div>
-                 <!-- [v7.22.1] 任务类型+分类同行排布 50:50 -->
-                 <div class="form-row-inline">
-                 <div class="form-group"> <label class="form-label">任务类型 *</label> 
-                    <div class="custom-select-trigger" id="taskTypeTrigger" onclick="showTaskTypeModal()" tabindex="0">选择类型</div>
-                    <input type="hidden" id="taskType" value="" required>
-                    <div class="error-message" id="taskTypeError"></div> 
-                 </div>
-                 <div class="form-group"> <label class="form-label">任务分类 *</label>
-                    <div class="category-combo-box">
-                        <input type="text" id="taskCategory" class="form-input" placeholder="输入或选择" required>
-                        <button type="button" class="category-combo-btn" onclick="showTaskCategorySelectModal()" aria-label="选择已有分类">▼</button>
+                 <!-- [内联改造] 任务类型直接四型展开；分类直接列出现有分类 + 新建输入 -->
+                 <div class="form-group">
+                    <label class="form-label" style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                        <span>任务类型 *</span>
+                        <button type="button" class="task-type-info-link" onclick="showTaskTypeInfoModal()" aria-label="任务类型说明">? 说明</button>
+                    </label>
+                    <div class="task-type-inline" id="taskTypeInline" role="radiogroup" aria-label="任务类型">
+                        <div class="task-type-inline-grid">
+                            <button type="button" class="task-type-option" data-value="reward" role="radio" aria-checked="false" onclick="selectTaskTypeInline(this)">
+                                <span class="task-type-option-icon">🎯</span>
+                                <span class="task-type-option-name">计次获得</span>
+                            </button>
+                            <button type="button" class="task-type-option" data-value="continuous" role="radio" aria-checked="false" onclick="selectTaskTypeInline(this)">
+                                <span class="task-type-option-icon">⏱️</span>
+                                <span class="task-type-option-name">计时获得</span>
+                            </button>
+                            <button type="button" class="task-type-option" data-value="instant_redeem" role="radio" aria-checked="false" onclick="selectTaskTypeInline(this)">
+                                <span class="task-type-option-icon">💳</span>
+                                <span class="task-type-option-name">计次消费</span>
+                            </button>
+                            <button type="button" class="task-type-option" data-value="continuous_redeem" role="radio" aria-checked="false" onclick="selectTaskTypeInline(this)">
+                                <span class="task-type-option-icon">⏳</span>
+                                <span class="task-type-option-name">计时消费</span>
+                            </button>
+                        </div>
                     </div>
-                    <div class="error-message" id="taskCategoryError"></div>
+                    <input type="hidden" id="taskType" value="" required>
+                    <div class="error-message" id="taskTypeError"></div>
                  </div>
+                 <div class="form-group" id="taskCategoryField">
+                    <label class="form-label">任务分类 *</label>
+                    <div class="category-inline-list" id="taskCategoryInlineList"></div>
+                    <input type="hidden" id="taskCategory">
+                    <div class="error-message" id="taskCategoryError"></div>
                  </div>
                  <div class="form-group hidden" id="colorSelectorContainer"> <label class="form-label">分类颜色 (自动匹配已有分类)</label> <div id="earnColorSelector" class="color-selector hidden"></div> <div id="spendColorSelector" class="color-selector hidden"></div> </div>
                  <div class="form-group hidden" id="fixedTimeGroup"> <label class="form-label" id="fixedTimeLabel">奖励时间 (分) *</label> <input type="text" id="fixedTime" class="form-input" placeholder="例如：1800"> <div class="time-presets"> <div class="time-preset" onclick="setTimePreset('fixedTime', 15)">15分</div> <div class="time-preset" onclick="setTimePreset('fixedTime', 30)">30分</div> <div class="time-preset" onclick="setTimePreset('fixedTime', 45)">45分</div> <div class="time-preset" onclick="setTimePreset('fixedTime', 60)">60分</div> </div> <div class="error-message" id="fixedTimeError"></div> </div>
