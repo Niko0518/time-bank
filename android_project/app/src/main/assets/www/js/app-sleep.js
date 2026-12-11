@@ -1145,16 +1145,16 @@ function showPreciseImportModal() {
 
     calcPreciseImportDiff();
     modal.classList.remove('hidden');
-    __sleepWheelInstall('preciseImportModal');   // [v9.45.2] 登记长按滚轮上下文并刷新数字
+    __sleepWheelInstall('preciseImportModal');   // [v9.44.1] 登记长按滚轮上下文并刷新数字
 }
 
 function closePreciseImportModal() {
-    __sleepWheelRelease();   // [v9.45.2] 收起可能展开的数字列并解除上下文
+    __sleepWheelRelease();   // [v9.44.1] 收起可能展开的数字列并解除上下文
     const modal = document.getElementById('preciseImportModal');
     if (modal) modal.classList.add('hidden');
 }
 
-// [v9.45.2] 差值说明：固定占位三行（入睡差 / 醒来差 / 时长差）+ 说明，
+// [v9.44.1] 差值说明：固定占位三行（入睡差 / 醒来差 / 时长差）+ 说明，
 // 有数据就填、缺数据保持「—」，弹窗高度恒定，选完时间不会跳高。
 // 只用弹窗现有数据计算——哪个时刻填了才算对应那一项（不编造）。
 function calcPreciseImportDiff() {
@@ -1194,7 +1194,7 @@ function calcPreciseImportDiff() {
 }
 
 /* ============================================================================
-   [v9.45.2] 睡眠卡片「补录（手动添加睡眠记录） / 导入实际睡眠」两个弹窗：
+   [v9.44.1] 睡眠卡片「补录（手动添加睡眠记录） / 导入实际睡眠」两个弹窗：
    日期与时刻复用补录任务那套长按数字滚轮（sdp 引擎 + 与 __BD_WHEEL_CTX 同构的上下文）。
    约定与补录任务完全一致：
      · 原 input（date / time）仍是唯一取值来源，滚轮只向它们写值；
@@ -1249,7 +1249,10 @@ function __sleepWheelPaint() {
                 const p = __sleepWheelDateParts(dateCfg.id);
                 const text = !raw ? '—' : (dateCfg.part === 'y' ? String(p.y) : __BD_PAD2(p[dateCfg.part]));
                 const num = field.querySelector('.sdp-num');
-                if (num && num.textContent !== text) num.textContent = text;
+                if (num) {
+                    if (num.textContent !== text) num.textContent = text;
+                    num.classList.toggle('sdp-empty', text === '—');
+                }
                 return;
             }
             const id = __SLEEP_WHEEL_TIME[scene];
@@ -1259,6 +1262,7 @@ function __sleepWheelPaint() {
                 const v = parts ? (num.dataset.sdpUnit === 'h' ? parts.h : parts.m) : null;
                 const text = (v === null) ? '—' : __BD_PAD2(v);
                 if (num.textContent !== text) num.textContent = text;
+                num.classList.toggle('sdp-empty', text === '—');
             });
         });
 }
@@ -1474,7 +1478,7 @@ async function submitPreciseImport() {
     const bt = document.getElementById('preciseImportBedTime').value;
     const wd = document.getElementById('preciseImportWakeDate').value;
     const wt = document.getElementById('preciseImportWakeTime').value;
-    // [v9.45.2] 弹窗里的「数据来源设备」已删除：来源名固定为空，落库字段结构不变
+    // [v9.44.1] 弹窗里的「数据来源设备」已删除：来源名固定为空，落库字段结构不变
     const deviceName = '';
 
     if (!bd || !bt || !wd || !wt) {
@@ -1683,7 +1687,7 @@ function showManualSleepModal() {
     setManualSleepType('night');
     
     modal.classList.remove('hidden');
-    __sleepWheelInstall('manualSleepModal');   // [v9.45.2] 登记长按滚轮上下文并刷新数字
+    __sleepWheelInstall('manualSleepModal');   // [v9.44.1] 登记长按滚轮上下文并刷新数字
 }
 
 // [v7.9.8] 从条形图点击进入手动补录，自动填充对应日期
@@ -1701,11 +1705,11 @@ function showManualSleepModalForDate(targetDate, type) {
     setManualSleepType(type === 'nap' ? 'nap' : 'night');
     
     modal.classList.remove('hidden');
-    __sleepWheelInstall('manualSleepModal');   // [v9.45.2] 登记长按滚轮上下文并刷新数字
+    __sleepWheelInstall('manualSleepModal');   // [v9.44.1] 登记长按滚轮上下文并刷新数字
 }
 
 function closeManualSleepModal() {
-    __sleepWheelRelease();   // [v9.45.2] 收起可能展开的数字列并解除上下文
+    __sleepWheelRelease();   // [v9.44.1] 收起可能展开的数字列并解除上下文
     document.getElementById('manualSleepModal').classList.add('hidden');
 }
 
@@ -1728,7 +1732,7 @@ function setManualSleepType(type) {
     }
     applyManualSleepTypeDefaults(type);
     calculateManualSleepPreview();
-    __sleepWheelPaint();   // [v9.45.2] 切换类型会改写默认日期/时刻 → 同步刷新滚轮数字
+    __sleepWheelPaint();   // [v9.44.1] 切换类型会改写默认日期/时刻 → 同步刷新滚轮数字
 }
 
 // [v7.9.7] 实时计算手动睡眠预览
@@ -5590,24 +5594,25 @@ const __SDP_ROW_H = 33;          // 每格像素高度（[dt-wheel] 原 44，按
 const __SDP_SLOTS = 11;          // 虚拟槽位（中心 ±5 行）
 const __SDP_HALF = (__SDP_SLOTS - 1) / 2;
 const __SDP_TILT = 22;           // 每行 3D 倾角
-const __SDP_SNAP_MS = 240;       // 吸附时长
-const __SDP_BOUNCE_MS = 300;     // 边界回弹时长
-const __SDP_RUBBER = 0.35;       // 边界阻尼
-// [dt-wheel] 方案 B：松手后不再自由惯性，而是「速度投影目标格数 + 限距缓动」。
-// 投影系数：松手速度（格/ms）× 该系数 = 还要滚几格；再按列类型限制最大步数。
-const __SDP_FLING_GAIN = 140;
-const __SDP_FLING_MIN_MS = 240;  // 缓动时长下限
-const __SDP_FLING_MAX_MS = 400;  // 缓动时长上限
-const __SDP_FLING_MS_STEP = 14;  // 每多滚 1 格的时长增量
 const __SDP_LONG_PRESS = 420;    // 长按成立时长
 const __SDP_COL_W = 150;         // 数字列宽度
-// 磁吸（拖动时的视觉贴合提示，不改变 pos / 选中值 / 音效振动）
-// 曲线：pull = f × STRENGTH × speed(v) × (1 − (|f|/RANGE)²)²
-//   RANGE 0.40 ≈ 17.6px：几乎半格内都受磁吸； |f| ≥ 0.40 完全自由
-//   慢拖时 |f|<0.15 的视觉误差 ≤ 2.3px（近似贴在整格上），越接近格位越紧、出区平滑释放
-const __SDP_MAG_RANGE = 0.40;    // 生效范围：距最近格 ≤ 40% 格距
-const __SDP_MAG_STRENGTH = 0.95; // 最大吸入比例（速度趋零时）
-const __SDP_MAG_V = 0.03;        // 拖速 ≥ 0.03 格/ms（快速甩动）磁吸完全解除；0~0.03 之间平滑衰减
+// [v9.44.1] 手感重构：拖动严格 1:1 跟手；松手先做真惯性（速度按摩擦力衰减），
+// 速度降到阈值后再用弹簧吸附到最近整格；越界用欠阻尼弹簧回弹。
+// 参数单位统一为「格 / ms」，与 pos 一致。
+const __SDP_RUBBER = 0.36;         // 越界拖动阻尼
+const __SDP_OVER_MAX = 1.05;       // 拖动时最大越界格数
+const __SDP_FRICTION = 0.942;      // 每 16.67ms 的速度保留率（比 iOS 0.998/ms 收得快，接近 Android Scroller）
+const __SDP_MAX_V = 0.060;         // 甩动速度上限（≈2000px/s）
+const __SDP_MIN_FLING_V = 0.0055;  // 低于此速度不做惯性，直接弹簧吸附
+const __SDP_STOP_V = 0.0030;       // 惯性结束、交给弹簧的速度阈值
+const __SDP_FLING_PROJ_MS = 52;    // 惯性→弹簧的轻微前投影，避免临界处回跳
+const __SDP_SPRING_W = 17.0;       // 吸附弹簧角频率（rad/s，临界阻尼）
+const __SDP_BOUNCE_W = 15.0;       // 越界回弹角频率
+const __SDP_BOUNCE_Z = 0.72;       // 越界回弹阻尼比（保留轻微弹一下）
+const __SDP_MOVE_SLOP = 8;         // 轻点展开后的拖动死区（px）
+const __SDP_SAMPLE_MS = 110;       // 松手测速窗口
+const __SDP_TICK_MS = 28;          // 跨格反馈节流
+const __SDP_PINNED_IDLE_MS = 3000; // 轻点展开后无操作自动取消（还原展开前的值）
 
 const __sdpClamp = (v, a, b) => (v < a ? a : (v > b ? b : v));
 const __sdpEaseOutCubic = (p) => 1 - Math.pow(1 - p, 3);
@@ -5667,19 +5672,19 @@ const __sdpAudio = (() => {
     return { init, click };
 })();
 
-/* 每跨一格：音效 + 振动（32ms 窗口节流，窗口末补发一次） */
+/* 每跨一格：音效 + 振动（节流窗口内合并，窗口末补发一次） */
 let __sdpTickAt = 0;
 let __sdpTickTrail = null;
 function __sdpTick() {
     const now = performance.now();
-    if (now - __sdpTickAt < 32) {
+    if (now - __sdpTickAt < __SDP_TICK_MS) {
         if (!__sdpTickTrail) {
             __sdpTickTrail = setTimeout(() => {
                 __sdpTickTrail = null;
                 __sdpTickAt = performance.now();
                 __sdpAudio.click(1);
                 __sdpHaptic(4);
-            }, 40);
+            }, __SDP_TICK_MS);
         }
         return;
     }
@@ -5688,20 +5693,18 @@ function __sdpTick() {
     __sdpHaptic(4);
 }
 
-/* 单列滚轮：虚拟化渲染 + 惯性 + 吸附 + 边界回弹 */
+/* 单列滚轮：虚拟化渲染 + 摩擦惯性 + 弹簧吸附 + 边界回弹 */
 class SleepDurationWheel {
     constructor(slotsBox) {
         this.box = slotsBox;
         this.min = 0; this.max = 23; this.pos = 0;
-        this.mode = 'idle';
-        this.v = 0;
+        this.step = 1; this.count = 0;
+        this.mode = 'idle';             // idle | drag | fling | spring
+        this.flingV = 0;                // 惯性速度（格/ms）
         this.drag = null;
         this.raf = 0;
         this.lastTs = 0;
         this.lastIdx = null;
-        this.snapFrom = 0; this.snapTo = 0; this.snapStart = 0;
-        this.snapMs = __SDP_SNAP_MS; this.snapKind = '';
-        this.edgeAt = 0; this.edgeTimer = 0;
         this.samples = [];
         this.onChange = null;
         this.onSettled = null;
@@ -5710,6 +5713,15 @@ class SleepDurationWheel {
         this.intro = 1;
         this.outro = 1;
         this.slots = [];
+        // 弹簧状态：解析解，帧率无关
+        this.springKind = '';           // snap | edge
+        this.springTarget = 0;
+        this.springX0 = 0;
+        this.springV0 = 0;
+        this.springStart = 0;
+        this.springW = __SDP_SPRING_W;
+        this.springZ = 1;
+        this.edgeAt = 0; this.edgeTimer = 0;
         for (let i = 0; i < __SDP_SLOTS; i++) {
             const el = document.createElement('div');
             el.className = 'sdp-slot';
@@ -5742,23 +5754,8 @@ class SleepDurationWheel {
         return ((idx % n) + n) % n;
     }
 
-    // 磁吸后的「绘制位置」（只读）：拖动中按速度与距格远近把显示位置吸向最近整格
-    _magnetPos() {
-        const pos = this.pos;
-        if (this.mode !== 'drag') return pos;
-        const v = Math.abs(this.dragV || 0);
-        if (v >= __SDP_MAG_V) return pos;          // 快速甩动：完全解除，不加阻尼
-        const f = pos - Math.round(pos);
-        const a = Math.abs(f);
-        if (a >= __SDP_MAG_RANGE) return pos;      // 贴近边界：自由滑动
-        const speedFactor = Math.pow(1 - v / __SDP_MAG_V, 1.2);   // 慢拖 1 → 中速减弱 → 阈值 0
-        const t = 1 - (a / __SDP_MAG_RANGE) * (a / __SDP_MAG_RANGE);
-        return pos - f * __SDP_MAG_STRENGTH * speedFactor * t * t;
-    }
-
     render() {
         const pos = this.pos;
-        const posVis = this._magnetPos();
         const base = Math.round(pos);
         const intro = this.intro, outro = this.outro;
         for (let i = 0; i < __SDP_SLOTS; i++) {
@@ -5767,7 +5764,7 @@ class SleepDurationWheel {
             const idx0 = this.cyclic ? this.wrap(raw) : raw;
             if (!this.cyclic && (raw < 0 || raw > this.count)) { el.style.visibility = 'hidden'; if (el.textContent) el.textContent = ''; continue; }
             const v = this.valueAt(idx0);
-            const d = posVis - raw;              // >0：该行位于中心上方（含磁吸视觉偏移）
+            const d = pos - raw;                 // >0：该行位于中心上方
             const ad = Math.abs(d);
             if (ad > 2.6) { el.style.visibility = 'hidden'; if (el.textContent) el.textContent = ''; continue; }
 
@@ -5800,7 +5797,7 @@ class SleepDurationWheel {
         if (this.cyclic ? raw === prev : idx === prev) return;
         const steps = Math.min(6, Math.abs(this.cyclic ? raw - prev : idx - prev));
         this.lastIdx = this.cyclic ? raw : idx;
-        // 每跨一格一次（__sdpTick 内部 32ms 节流 + 窗口末补发，快速甩动不会漏音）
+        // 每跨一格一次（__sdpTick 内部按 __SDP_TICK_MS 节流 + 窗口末补发，快速甩动不漏音）
         for (let i = 0; i < steps; i++) __sdpTick();
         this.onChangeValue(this.valueAt(idx));
     }
@@ -5813,24 +5810,23 @@ class SleepDurationWheel {
     startDrag(id, y) {
         this.stop();
         this.mode = 'drag';
-        this.drag = { id: id, y: y, t: performance.now() };
-        this.samples = [{ t: performance.now(), p: this.pos }];
-        this.dragV = 0;   // 拖动瞬时速度（格/ms，仅用于判断是否快速甩动）
+        const now = performance.now();
+        this.drag = { id: id, y: y, t: now };
+        this.samples = [{ t: now, p: this.pos }];
     }
 
     moveDrag(id, y) {
         if (!this.drag || id !== this.drag.id) return;
         const now = performance.now();
-        const dt = Math.max(1, now - this.drag.t);
         const dy = y - this.drag.y;
         this.drag.y = y;
         this.drag.t = now;
 
         let d = dy / __SDP_ROW_H;
-        // 瞬时拖速（指数平滑）：用于「快速甩动时不磁吸」，不参与任何数值计算
-        this.dragV = (this.dragV || 0) * 0.6 + (d / dt) * 0.4;
+        // 异常事件（被系统压缩成超大位移）夹住，避免数字瞬移
+        d = __sdpClamp(d, -2.5, 2.5);
         if (this.cyclic) {
-            // 循环列：无边界阻尼、无「已到上限/下限」，绕回与普通滚动完全同速
+            // 循环列：无边界阻尼，绕回与普通滚动完全同速
             this.pos += d;
         } else {
             const atMin = this.pos <= 0 && d < 0;
@@ -5839,29 +5835,45 @@ class SleepDurationWheel {
                 d *= __SDP_RUBBER;
                 this.showEdge(atMin ? 'min' : 'max');
             }
-            this.pos = __sdpClamp(this.pos + d, -0.75, this.count + 0.75);
+            this.pos = __sdpClamp(this.pos + d, -__SDP_OVER_MAX, this.count + __SDP_OVER_MAX);
         }
         this.samples.push({ t: now, p: this.pos });
-        while (this.samples.length && now - this.samples[0].t > 90) this.samples.shift();
+        while (this.samples.length > 12) this.samples.shift();
+        while (this.samples.length && now - this.samples[0].t > __SDP_SAMPLE_MS) this.samples.shift();
         this.render();
         this.checkTick();
     }
 
+    // 松手速度：取最近 110ms 的位移；手指停住后再松手则视为 0
+    _releaseVelocity() {
+        const now = performance.now();
+        const s = this.samples;
+        if (s.length < 2) return 0;
+        let i = s.length - 1;
+        while (i > 0 && now - s[i - 1].t <= __SDP_SAMPLE_MS) i--;
+        const first = s[i], last = s[s.length - 1];
+        const dt = last.t - first.t;
+        if (dt < 16) return 0;
+        if (now - last.t > 80) return 0;
+        return __sdpClamp((last.p - first.p) / dt, -__SDP_MAX_V, __SDP_MAX_V);
+    }
+
     endDrag() {
         if (!this.drag) return;
-        // 用最近 90ms 样本估速，避免单帧指针跳变把数字甩飞
-        let vel = 0;
-        const s = this.samples;
-        if (s.length >= 3) {
-            const first = s[0], last = s[s.length - 1];
-            const dt = last.t - first.t;
-            if (dt >= 24) vel = (last.p - first.p) / dt;
-        }
+        const v = this._releaseVelocity();
         this.drag = null;
 
-        // 磁吸衔接：以松手瞬间的「绘制位置」作为吸附起点，避免视觉回跳。
-        // 磁吸只吸向 round(pos)，round(posVis) 与 round(pos) 恒等 → 选中值/反馈时机不受影响。
-        this.pos = this._magnetPos();
+        // 越界松手：弹簧回到边界（保留轻微弹出）
+        if (!this.cyclic && (this.pos < 0 || this.pos > this.count)) {
+            this._bounce(this.pos < 0 ? 0 : this.count, v);
+            return;
+        }
+
+        // 有速度：先做真惯性，速度衰减完再吸附
+        if (Math.abs(v) >= __SDP_MIN_FLING_V) {
+            this._startFling(v);
+            return;
+        }
 
         const target = this.cyclic ? Math.round(this.pos) : __sdpClamp(Math.round(this.pos), 0, this.count);
         if (Math.abs(this.pos - target) < 0.002) {
@@ -5872,81 +5884,135 @@ class SleepDurationWheel {
             if (typeof this.onSettled === 'function') this.onSettled();
             return;
         }
-
-        if (Math.abs(vel) > 0.012) {
-            // [dt-wheel] 方案 B：投影目标 + 限距缓动
-            // 把松手速度换算成「还要滚几格」，夹到该列允许的最大步数后，一次缓动滚到位。
-            const maxSteps = this._flingMaxSteps();
-            let goal = this.pos + __sdpClamp(vel * __SDP_FLING_GAIN, -maxSteps, maxSteps);
-            if (!this.cyclic) {
-                if (goal < 0) { this._bounce(0, 'min'); return; }
-                if (goal > this.count) { this._bounce(this.count, 'max'); return; }
-            }
-            const goalIdx = this.cyclic ? Math.round(goal) : __sdpClamp(Math.round(goal), 0, this.count);
-            const steps = Math.abs(goalIdx - this.pos);
-            if (steps < 0.35) { this._snapTo(target, __SDP_SNAP_MS, 'settle'); return; }
-            const ms = __sdpClamp(__SDP_FLING_MIN_MS + steps * __SDP_FLING_MS_STEP,
-                __SDP_FLING_MIN_MS, __SDP_FLING_MAX_MS);
-            this._snapTo(goalIdx, ms, 'fling');
-        } else {
-            this._snapTo(target, __SDP_SNAP_MS, 'settle');
-        }
+        this._springTo(target, v, 'snap');
+        this._schedule();
     }
 
-    // [dt-wheel] 方案 B：按列类型限制一次甩动的最大步数（格）
-    _flingMaxSteps() {
-        if (this.cyclic) return 10;        // 分钟：约 0.8 圈
-        if (this.count >= 70) return 40;   // 年份
-        if (this.count >= 32) return 14;   // 31 天的日期列
-        return 8;                          // 小时 / 月 / 日
+    _startFling(v) {
+        this.mode = 'fling';
+        this.springKind = '';
+        this.flingV = v;
+        this.lastTs = performance.now();
+        this._schedule();
+    }
+
+    _schedule() {
+        if (!this.raf && this.mode !== 'idle') this.raf = requestAnimationFrame(this._loop);
+    }
+
+    // 弹簧解析解（帧率无关）：x(t) = pos − target，单位「格」
+    _springState(t) {
+        const w = this.springW, z = this.springZ;
+        const x0 = this.springX0, v0 = this.springV0;
+        if (z < 1) {
+            const wd = w * Math.sqrt(1 - z * z);
+            const e = Math.exp(-z * w * t);
+            const cos = Math.cos(wd * t), sin = Math.sin(wd * t);
+            const B = (v0 + z * w * x0) / wd;
+            return {
+                x: e * (x0 * cos + B * sin),
+                v: e * ((-z * w * x0 + wd * B) * cos + (-z * w * B - wd * x0) * sin)
+            };
+        }
+        const e = Math.exp(-w * t);
+        return {
+            x: (x0 + (v0 + w * x0) * t) * e,
+            v: (v0 - w * (v0 + w * x0) * t) * e
+        };
+    }
+
+    _springTo(target, v, kind) {
+        const edge = kind === 'edge';
+        this.mode = 'spring';
+        this.springKind = kind;
+        this.springTarget = target;
+        this.springX0 = this.pos - target;
+        // 弹簧速度换算成「格/秒」；越界回弹限制初速，避免弹得太远
+        const vms = __sdpClamp(v, edge ? -0.012 : -0.060, edge ? 0.012 : 0.060);
+        this.springV0 = vms * 1000;
+        this.springW = edge ? __SDP_BOUNCE_W : __SDP_SPRING_W;
+        this.springZ = edge ? __SDP_BOUNCE_Z : 1;
+        this.springStart = performance.now();
     }
 
     _loop(ts) {
-        if (this.mode === 'snap') {
-            const p = __sdpClamp((ts - this.snapStart) / this.snapMs, 0, 1);
-            const e = 1 - Math.pow(1 - p, 3);
-            this.pos = this.snapFrom + (this.snapTo - this.snapFrom) * e;
+        this.raf = 0;
+        if (this.mode === 'idle') return;
+        const now = (typeof ts === 'number' && ts > 0) ? ts : performance.now();
+
+        if (this.mode === 'fling') {
+            let dt = now - this.lastTs;
+            this.lastTs = now;
+            if (!(dt > 0)) { this._schedule(); return; }
+            dt = Math.min(dt, 34);
+            // 分子步积分，低帧率下也不会失稳
+            let remain = dt;
+            while (remain > 0) {
+                const h = Math.min(6, remain);
+                remain -= h;
+                this.pos += this.flingV * h;
+                this.flingV *= Math.pow(__SDP_FRICTION, h / 16.6667);
+                if (!this.cyclic) {
+                    if (this.pos <= 0 && this.flingV < 0) {
+                        this.pos = 0;
+                        this.render();
+                        this.checkTick();
+                        this._bounce(0, this.flingV);
+                        return;
+                    }
+                    if (this.pos >= this.count && this.flingV > 0) {
+                        this.pos = this.count;
+                        this.render();
+                        this.checkTick();
+                        this._bounce(this.count, this.flingV);
+                        return;
+                    }
+                }
+            }
             this.render();
-            if (p >= 1) {
-                this.pos = this.snapTo;
+            this.checkTick();   // [v9.44.1] 惯性中每跨一格都给反馈（原实现要等停下才响）
+            if (Math.abs(this.flingV) < __SDP_STOP_V) {
+                const projected = this.pos + this.flingV * __SDP_FLING_PROJ_MS;
+                const target = this.cyclic ? Math.round(projected)
+                    : __sdpClamp(Math.round(projected), 0, this.count);
+                this._springTo(target, this.flingV, 'snap');
+                this._schedule();
+                return;
+            }
+            this._schedule();
+            return;
+        }
+
+        if (this.mode === 'spring') {
+            const t = Math.max(0, (now - this.springStart) / 1000);
+            const st = this._springState(t);
+            this.pos = this.springTarget + st.x;
+            this.render();
+            this.checkTick();
+            const settled = Math.abs(st.x) < 0.0015 && Math.abs(st.v) < 0.05 && t > 0.08;
+            if (settled || t > 1.4) {
+                this.pos = this.springTarget;
                 this.mode = 'idle';
-                this.raf = 0;
-                this.checkTick();
                 this.render();
+                this.checkTick();
                 this._confirm();
                 if (typeof this.onSettled === 'function') this.onSettled();
-            } else {
-                this.raf = requestAnimationFrame(this._loop);
+                return;
             }
+            this._schedule();
         }
     }
 
-    _snapTo(target, ms, kind) {
-        this.mode = 'snap';
-        this.snapFrom = this.pos;
-        this.snapTo = target;
-        this.snapStart = performance.now();
-        this.snapMs = ms;
-        this.snapKind = kind;
-        this.lastTs = performance.now();
-        if (!this.raf) this.raf = requestAnimationFrame(this._loop);
-    }
-
-    _bounce(edge, dir) {
-        this.showEdge(dir);
-        __sdpHaptic(14);
-        this.mode = 'snap';
-        this.snapFrom = this.pos;
-        this.snapTo = edge;
-        this.snapStart = performance.now();
-        this.snapMs = __SDP_BOUNCE_MS;
-        this.snapKind = 'edge';
-        this.v = 0;
-        if (!this.raf) { this.lastTs = performance.now(); this.raf = requestAnimationFrame(this._loop); }
+    _bounce(edge, v) {
+        this.showEdge(edge <= 0 ? 'min' : 'max');
+        __sdpHaptic(12);
+        this.pos = edge;
+        this._springTo(edge, v, 'edge');
+        this._schedule();
     }
 
     _confirm() {
-        if (this.snapKind === 'edge') return;
+        if (this.springKind === 'edge') return;
         __sdpAudio.click(1.15);
         __sdpHaptic(10);
         const raw = Math.round(this.pos);
@@ -5971,6 +6037,8 @@ class SleepDurationWheel {
         if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
         this.mode = 'idle';
         this.drag = null;
+        this.flingV = 0;
+        this.springKind = '';
     }
 }
 
@@ -5984,8 +6052,17 @@ let __sdpWheel = null;
 let __sdpCur = null;
 let __sdpRaf = 0;
 let __sdpTap = null;   // 轻点唤起后的按下信息（区分点击与拖动）
+let __sdpIdleTimer = 0; // 轻点展开后的闲置取消计时
+// [v9.44.1] 点按数字网格（仅上下文声明 tapPick 的场景；长按滚轮路径不受影响）
+let __sdpGridEl = null;
+let __sdpGridScroll = null;
+let __sdpGridState = null;     // { mode, scene, unit, ctx, origin, openedAt }
+let __sdpGridCloseTimer = 0;
+let __sdpGridOwnerObserver = null;   // [v9.44.1] 监听所属表单/弹窗是否被关闭或移除
+let __sdpGridKeyBound = false;       // [v9.44.1] Esc 监听只绑一次，避免反复创建泄漏
 
-/* [v9.45.0] 外部上下文：让补录弹窗等其它表单复用同一套长按数字滚轮。
+
+/* [v9.44.1] 外部上下文：让补录弹窗等其它表单复用同一套长按数字滚轮。
    约定：只在调用方界面打开期间登记（如补录弹窗 show/hide），字段读写与刷新由上下文提供；
    未登记时（睡眠设置等）一切行为与改造前完全一致。
    上下文接口：{ spec(mode,scene,unit), value(mode,scene,unit), write(mode,scene,unit,v), paint(mode,scene) } */
@@ -5994,6 +6071,23 @@ let __sdpCtx = null;
 // 通用日期 / 时刻滚轮在绑定时携带自己的 ctx，打开瞬间临时切换，收起后回落到全局上下文。
 let __sdpBaseCtx = null;
 function __sdpUseContext(ctx) { __sdpBaseCtx = ctx || null; __sdpCtx = __sdpBaseCtx; }
+
+/* 轻点展开后的闲置取消：3 秒无操作视为放弃，恢复展开前的原值。
+   拖动 / 惯性 / 吸附期间不计时，停下后重新计时；点击数字或点外部会先清掉计时。 */
+function __sdpClearIdle() {
+    if (__sdpIdleTimer) { clearTimeout(__sdpIdleTimer); __sdpIdleTimer = 0; }
+}
+function __sdpRestartIdle() {
+    __sdpClearIdle();
+    if (!__sdpCur || !__sdpCur.pinned || __sdpCur.closing) return;
+    if (__sdpWheel && __sdpWheel.mode !== 'idle') return;   // 停下后由 onSettled 重新计时
+    __sdpIdleTimer = setTimeout(() => {
+        __sdpIdleTimer = 0;
+        if (!__sdpCur || !__sdpCur.pinned || __sdpCur.closing) return;
+        if (__sdpWheel && __sdpWheel.mode !== 'idle') { __sdpRestartIdle(); return; }
+        __sdpCancel();
+    }, __SDP_PINNED_IDLE_MS);
+}
 
 function __sdpEnsure() {
     if (__sdpLayer) return;
@@ -6014,27 +6108,35 @@ function __sdpEnsure() {
     __sdpEdgeEl = edge;
     __sdpWheel = new SleepDurationWheel(col);
 
-    // 轻点唤起后的交互：按下即接管拖动（跟手），未移动则松手按点击处理
+    // 轻点唤起后的交互：先过 8px 死区再接管拖动（点数字时不会因手抖改值），
+    // 未越过死区则松手按点击处理
     layer.addEventListener('pointerdown', (e) => {
         if (!__sdpCur || !__sdpCur.pinned || __sdpCur.closing) return;
+        __sdpClearIdle();           // 手指按下即视为有操作，暂停闲置取消
         __sdpAudio.init();
         const w = __sdpWheel;
+        if (w) w.stop();            // 触摸即停住仍在进行的惯性/吸附（与原生选择器一致）
         __sdpTap = {
             id: e.pointerId,
             x: e.clientX, y: e.clientY,
-            moved: false,
-            startPos: w ? w.pos : 0,
+            dragging: false,
             slot: __sdpSlotIndexAt(e.clientX, e.clientY)
         };
         try { layer.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
-        if (w) w.startDrag(e.pointerId, e.clientY);
         e.preventDefault();
     });
 
     layer.addEventListener('pointermove', (e) => {
         const t = __sdpTap;
         if (!t || e.pointerId !== t.id) return;
-        if (!t.moved && Math.hypot(e.clientX - t.x, e.clientY - t.y) > 8) t.moved = true;
+        __sdpClearIdle();           // 拖动期间不计闲置
+        if (!t.dragging) {
+            if (Math.hypot(e.clientX - t.x, e.clientY - t.y) <= __SDP_MOVE_SLOP) return;
+            t.dragging = true;
+            // 越过死区才开始拖动，并以当前位置为新起点（与原生选择器一致，吞掉死区位移）
+            if (__sdpWheel) __sdpWheel.startDrag(e.pointerId, e.clientY);
+            return;
+        }
         if (__sdpWheel) __sdpWheel.moveDrag(e.pointerId, e.clientY);
     });
 
@@ -6044,20 +6146,32 @@ function __sdpEnsure() {
         __sdpTap = null;
         const w = __sdpWheel;
         if (!w) { __sdpCollapse(); return; }
-        // 是否真的滑动过：优先看标记，其次看滚轮实际位移（防止个别机型 pointermove 丢失把滑动误判成点选）
-        const slid = t.moved || Math.abs(w.pos - (t.startPos || 0)) > 0.12;
-        if (!slid && !cancelled) {
+        if (!t.dragging) {
+            if (cancelled) { __sdpCancel(); return; }
             // 轻点：按位置选中该数字（点中心原数字＝确认当前值），随后收起
             w.stop();
             __sdpPickSlot(t.slot);
             return;
         }
-        if (cancelled && !slid) { __sdpCancel(); return; }
-        // 拖动松手（含被系统打断的真滑动）：吸附后保持展开，等用户点数字再确认
+        // 拖动松手（含被系统打断的真滑动）：惯性/吸附后保持展开，等用户点数字再确认
         w.endDrag();
+        if (w.mode === 'idle') __sdpRestartIdle();
     };
     layer.addEventListener('pointerup', (e) => layerUp(e, false));
     layer.addEventListener('pointercancel', (e) => layerUp(e, true));
+    // 极端情况下系统可能先丢捕获后补 pointerup：兜底结束手势，避免滚轮卡在 drag
+    layer.addEventListener('lostpointercapture', (e) => {
+        const t = __sdpTap;
+        if (!t || e.pointerId !== t.id) return;
+        __sdpTap = null;
+        if (!__sdpWheel) { __sdpCancel(); return; }
+        if (t.dragging) {
+            __sdpWheel.endDrag();
+            if (__sdpWheel.mode === 'idle') __sdpRestartIdle();
+        } else {
+            __sdpCancel();
+        }
+    });
 
     // Esc 取消（与点外部一致：恢复展开前的值）
     document.addEventListener('keydown', (e) => {
@@ -6084,7 +6198,7 @@ function __sdpTween(ms, ease, step, done) {
    duration 小睡 小时 0–4、分钟 0–55（步长 5；0 小时时最少 5 分，4 小时锁 0 分）
    time     小时 0–23、分钟 0–55（步长 5） */
 function __sdpUnitSpec(mode, scene, unit) {
-    // [v9.45.0] 外部上下文（如补录弹窗）优先决定取值范围
+    // [v9.44.1] 外部上下文（如补录弹窗）优先决定取值范围
     if (__sdpCtx && __sdpCtx.spec) return __sdpCtx.spec(mode, scene, unit);
     if (mode === 'time') {
         return unit === 'h' ? { min: 0, max: 23, step: 1 } : { min: 0, max: 59, step: 5 };
@@ -6100,7 +6214,7 @@ function __sdpUnitSpec(mode, scene, unit) {
 }
 
 function __sdpUnitValue(mode, scene, unit) {
-    // [v9.45.0] 外部上下文（如补录弹窗）优先提供当前值
+    // [v9.44.1] 外部上下文（如补录弹窗）优先提供当前值
     if (__sdpCtx && __sdpCtx.value) return __sdpCtx.value(mode, scene, unit);
     if (!sleepCountdownSession) return 0;
     if (mode === 'time') {
@@ -6115,7 +6229,7 @@ function __sdpUnitValue(mode, scene, unit) {
 
 /* 就地更新两行数字（时间 ⇄ 时长联动后同时刷新），不重建面板 */
 function __sdpPaint(mode, scene) {
-    // [v9.45.0] 外部上下文（如补录弹窗）自行刷新显示
+    // [v9.44.1] 外部上下文（如补录弹窗）自行刷新显示
     if (__sdpCtx && __sdpCtx.paint) return __sdpCtx.paint(mode, scene);
     if (!sleepCountdownSession) return;
     const h = __sdpUnitValue(mode, scene, 'h');
@@ -6133,7 +6247,7 @@ function __sdpPaint(mode, scene) {
 }
 
 function __sdpWrite(mode, scene, unit, v) {
-    // [v9.45.0] 外部上下文（如补录弹窗）自行把值写回表单字段
+    // [v9.44.1] 外部上下文（如补录弹窗）自行把值写回表单字段
     if (__sdpCtx && __sdpCtx.write) return __sdpCtx.write(mode, scene, unit, v);
     if (!sleepCountdownSession) return;
     if (mode === 'time') {
@@ -6168,6 +6282,7 @@ function __sdpWrite(mode, scene, unit, v) {
 function __sdpOpen(mode, scene, unit, digit, pid, startY, pinned, ctx) {
     // [dt-wheel] 宿主自带上下文优先（通用日期 / 时刻滚轮），收起后回落全局上下文
     __sdpCtx = ctx || __sdpBaseCtx;
+    __sdpClearIdle();
     __sdpEnsure();
     if (__sdpCur) {
         __sdpCur.digit.classList.remove('picked');
@@ -6199,7 +6314,10 @@ function __sdpOpen(mode, scene, unit, digit, pid, startY, pinned, ctx) {
     // [dt-wheel] 轻点展开的滚轮：拖动松手只吸附、不收起；只有点击某个数字（或点数字外取消）才收列。
     // 长按唤起（pinned=false）仍保持「松手即确认并收列」。
     const pinnedMode = !!pinned;
-    w.onSettled = () => { if (!pinnedMode) __sdpCollapse(); };
+    w.onSettled = () => {
+        if (!pinnedMode) __sdpCollapse();
+        else __sdpRestartIdle();    // 惯性 / 吸附停下后重新开始 3 秒闲置计时
+    };
     w.setRange(spec.min, spec.max, val, spec.step);
     // 「按时间」的分钟列循环滚动：00 继续上滑接 55、50…，55 继续下滑接回 00；
     // 「按时长」两列与「按时间」小时列保持有界
@@ -6221,6 +6339,7 @@ function __sdpOpen(mode, scene, unit, digit, pid, startY, pinned, ctx) {
     if (pinned) {
         // 轻点唤起：保持展开，接收后续点击/拖动；不启动拖动
         __sdpLayer.classList.add('sdp-live');
+        __sdpRestartIdle();
     } else {
         __sdpLayer.classList.remove('sdp-live');
         w.startDrag(pid, startY);
@@ -6279,6 +6398,7 @@ function __sdpCancel() {
 function __sdpCollapse() {
     const cur = __sdpCur;
     if (!cur || cur.closing) return;
+    __sdpClearIdle();
     cur.closing = true;
     __sdpTap = null;
     // 竖线 160ms 缩回闭合尺寸（与整列 220ms 收尽同时进行）
@@ -6309,7 +6429,9 @@ function __sdpCollapse() {
 
 /* 立即收起（面板重建 / 弹窗关闭）：不做动画，直接复位 */
 function __sdpAbort() {
+    __sdpGridClose();      // [v9.44.1] 宿主关闭时一并关掉点按网格
     const cur = __sdpCur;
+    __sdpClearIdle();
     __sdpCur = null;
     __sdpTap = null;
     __sdpCtx = __sdpBaseCtx;   // [dt-wheel] 立即复位上下文
@@ -6319,6 +6441,393 @@ function __sdpAbort() {
     if (cur && cur.box) cur.box.classList.remove('open', 'closing');
     if (__sdpLayer) { __sdpLayer.hidden = true; __sdpLayer.classList.remove('sdp-live'); }
 }
+
+/* ============================================================
+   [v9.44.1] 点按选择：数字网格就地弹层（MVP）
+   ------------------------------------------------------------
+   · 只替换「点击」路径：上下文声明 tapPick 后，点数字就地弹层
+   · 长按路径完全不变：仍走上面的就地数字滚轮，松手即确认
+   · 弹层锚定被点输入框：下方空间不足时向上展开，保持不出屏
+   · 模糊只作用于弹层本身；点数字写入并关闭，
+     点弹层外 / Esc / Android 返回键均取消，不写入
+   ============================================================ */
+function __sdpGridEnsure() {
+    // 节点被外部移除时（页面重载/调试）丢弃旧引用，避免往脱离文档的层里渲染
+    if (__sdpGridEl && !document.contains(__sdpGridEl)) {
+        __sdpGridEl = null;
+        __sdpGridScroll = null;
+    }
+    if (__sdpGridEl) return;
+    const layer = document.createElement('div');
+    layer.className = 'sdp-grid-layer';
+    layer.hidden = true;
+    layer.setAttribute('role', 'dialog');
+    layer.setAttribute('aria-modal', 'true');
+
+    const panel = document.createElement('div');
+    panel.className = 'sdp-grid-panel';
+    const scroll = document.createElement('div');
+    scroll.className = 'sdp-grid-scroll';
+    panel.appendChild(scroll);
+    const tail = document.createElement('div');
+    tail.className = 'sdp-grid-tail apex-up';
+    panel.appendChild(tail);   // 尾巴与面板同属一个绘制单元，接缝不可见
+    layer.appendChild(panel);
+    document.body.appendChild(layer);
+
+    layer.addEventListener('click', (e) => {
+        const st = __sdpGridState;
+        if (!st) return;
+        // 打开瞬间由同一根手指带出的合成 click 直接忽略
+        if (performance.now() - st.openedAt < 150) return;
+        const cell = e.target && e.target.closest ? e.target.closest('.sdp-grid-cell') : null;
+        if (cell && scroll.contains(cell)) {
+            const v = parseInt(cell.getAttribute('data-v'), 10);
+            if (!isNaN(v)) __sdpGridCommit(v);
+            return;
+        }
+        // 面板外空白：取消（不写入）
+        if (!panel.contains(e.target)) __sdpGridClose();
+    });
+
+    if (!__sdpGridKeyBound) {
+        __sdpGridKeyBound = true;
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape' || !__sdpGridState) return;
+            e.preventDefault();
+            __sdpGridClose();
+        });
+    }
+
+    __sdpGridEl = layer;
+    __sdpGridScroll = scroll;
+}
+
+function __sdpGridFmt(mode, v) {
+    return mode === 'time' ? (v < 10 ? '0' + v : String(v)) : String(v);
+}
+
+function __sdpGridOpen(mode, scene, unit, ctx, meta, anchorEl) {
+    const effCtx = ctx || __sdpBaseCtx;
+    if (!effCtx || typeof effCtx.spec !== 'function' || typeof effCtx.write !== 'function') return;
+    __sdpClearIdle();
+    __sdpGridEnsure();
+
+    // 统一规则：分钟固定 0–59；小时仅限真正的小时字段（00–23），超限旧值原样保留；补录「日」用月历
+    // 注意：日期三位与「次数」也带 unit='h'，必须按场景白名单区分，不能被小时规则接管
+    const isDateScene = scene === 'bdDateY' || scene === 'bdDateM' || scene === 'bdDateD';
+    const isMinute = unit === 'm' && !isDateScene;
+    const isHour = unit === 'h' && !isDateScene
+        && scene !== 'bdCount'
+        && (scene === 'bdStart' || scene === 'bdDur'
+            || scene === 'taskFixed' || scene === 'taskConsume' || scene === 'taskTarget' || scene === 'taskBonus');
+    const isDay = scene === 'bdDateD';
+    let spec = effCtx.spec(mode, scene, unit) || { min: 0, max: 0, step: 1 };
+    let cur = effCtx.value(mode, scene, unit);
+    if (isMinute) spec = { min: 0, max: 59, step: 1 };
+    if (isHour) spec = { min: 0, max: 23, step: 1 };
+    const step = Math.max(1, spec.step || 1);
+    const count = Math.max(0, Math.floor((spec.max - spec.min) / step));
+    const fmt = (v) => __sdpGridFmt(mode, v);
+
+    let values = [];
+    for (let i = 0; i <= count; i++) values.push(spec.min + i * step);
+    if (isHour && (cur < spec.min || cur > spec.max)) {
+        values.push(cur);   // 旧数据超限：不夹紧、不丢弃，追加列出原值
+        console.warn('[sdp] 小时值超出 0–23，保留原值显示:', cur);
+    }
+    if (!isHour && !isMinute) cur = __sdpClamp(cur, spec.min, spec.max);
+
+    let cal = null;
+    if (isDay && typeof __bdGetDateParts === 'function' && typeof __bdDaysInMonth === 'function') {
+        const p = __bdGetDateParts();
+        const days = __bdDaysInMonth(p.y, p.m);
+        const now = new Date();
+        cal = {
+            days,
+            offset: new Date(p.y, p.m - 1, 1).getDay(),   // 首日偏移，0 = 周日
+            isToday: (d) => d === now.getDate() && p.m === (now.getMonth() + 1) && p.y === now.getFullYear()
+        };
+        values = [];
+        for (let d = 1; d <= days; d++) values.push(d);
+        cur = p.d;
+    }
+
+    const makeCell = (v, extraClass) => {
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'sdp-grid-cell' + (extraClass ? ' ' + extraClass : '');
+        cell.dataset.v = String(v);
+        cell.textContent = fmt(v);
+        if (v === cur) {
+            cell.classList.add('sel');
+            cell.setAttribute('aria-current', 'true');
+        }
+        return cell;
+    };
+
+    // ---- 边界与锚点（先算，供自适应排版使用）----
+    const panel = __sdpGridEl.querySelector('.sdp-grid-panel');
+    const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 640;
+    const edge = 8, gap = 6, pad = 6, tailH = 8;
+
+    // 约束边界：有归属弹窗时用弹窗正文区（标题栏之下），否则退回屏幕安全区
+    const ownerModal = (anchorEl && anchorEl.closest)
+        ? anchorEl.closest('.modal, .drawer, [role="dialog"]') : null;
+    let bx1 = edge, bx2 = vw - edge, by1 = edge, by2 = vh - edge;
+    if (ownerModal && ownerModal !== __sdpGridEl) {
+        const content = ownerModal.querySelector('.modal-content, .drawer-body') || ownerModal;
+        const cr = content.getBoundingClientRect();
+        if (cr.width > 60 && cr.height > 60) {
+            bx1 = Math.max(edge, Math.round(cr.left + 8));
+            bx2 = Math.min(vw - edge, Math.round(cr.right - 8));
+            by1 = Math.max(edge, Math.round(cr.top + 8));
+            by2 = Math.min(vh - edge, Math.round(cr.bottom - 8));
+            const hd = content.querySelector('.modal-header');
+            if (hd) by1 = Math.max(by1, Math.round(hd.getBoundingClientRect().bottom + 6));
+        }
+    }
+
+    let ar = null;
+    try {
+        const digit = anchorEl && anchorEl.closest ? anchorEl.closest('.sdp-num') : null;
+        const anchor = digit || (anchorEl && anchorEl.closest && anchorEl.closest('.sdp-field')) || anchorEl;
+        if (anchor && anchor.getBoundingClientRect) ar = anchor.getBoundingClientRect();
+    } catch (e) { ar = null; }
+    if (!ar) ar = { left: edge, width: vw - edge * 2, top: vh / 2, bottom: vh / 2 };
+
+    const availW = Math.max(120, bx2 - bx1);
+    const spaceBelow = Math.max(0, by2 - ar.bottom - gap - tailH);
+    const spaceAbove = Math.max(0, ar.top - gap - by1 - tailH);
+
+    // ---- 自适应排版：最小命中 40px，优先整块不滚动，其次接近 1.35 的视觉比例 ----
+    // 月历固定 7 列（按星期对齐是语义）；其余场景列数由可用宽高推算，不再有固定列数/数量分段
+    const MIN_CELL = 40, MAX_CELL = 56, CELL_GAP = 4;
+    const n = values.length;
+    const weekHead = cal ? 22 : 0;
+    const rowCount = (c) => (cal ? Math.ceil((cal.offset + cal.days) / c) : Math.ceil(n / c));
+    const maxCols = Math.max(3, Math.min(9, Math.floor((availW - pad * 2 + CELL_GAP) / (MIN_CELL + CELL_GAP))));
+    let best = null;
+    for (let c = (cal ? 7 : 3); c <= (cal ? 7 : maxCols); c++) {
+        let cell = Math.floor((availW - pad * 2 - CELL_GAP * (c - 1)) / c);
+        if (cell < MIN_CELL) continue;
+        cell = Math.min(cell, MAX_CELL);
+        const rows = rowCount(c);
+        const totalH = weekHead + rows * cell + Math.max(0, rows - 1) * CELL_GAP + pad * 2;
+        const totalW = c * cell + (c - 1) * CELL_GAP + pad * 2;
+        const overD = Math.max(0, totalH - spaceBelow);
+        const overU = Math.max(0, totalH - spaceAbove);
+        const over = Math.min(overD, overU);
+        const aspectPenalty = Math.abs(Math.log((totalW / totalH) / 1.35));
+        const score = over * 4 + aspectPenalty + (cell < 44 ? 0.12 : 0);
+        if (!best || score < best.score) best = { c, cell, rows, totalH, totalW, overD, overU, score };
+    }
+    if (!best) {
+        // 极窄屏兜底：塞满可用宽度，必要时牺牲命中尺寸
+        const c = cal ? 7 : Math.max(3, Math.min(9, maxCols));
+        const cell = Math.max(30, Math.min(MAX_CELL, Math.floor((availW - pad * 2 - CELL_GAP * (c - 1)) / c)));
+        const rows = rowCount(c);
+        const totalH = weekHead + rows * cell + Math.max(0, rows - 1) * CELL_GAP + pad * 2;
+        const totalW = c * cell + (c - 1) * CELL_GAP + pad * 2;
+        best = { c, cell, rows, totalH, totalW, overD: Math.max(0, totalH - spaceBelow), overU: Math.max(0, totalH - spaceAbove) };
+    }
+    const cols = best.c;
+    const cellPx = best.cell;
+    const panelW = Math.min(best.totalW, Math.max(120, bx2 - bx1));
+    panel.style.width = panelW + 'px';
+    panel.style.setProperty('--sdp-cell-w', cellPx + 'px');
+    panel.style.setProperty('--sdp-cell-h', cellPx + 'px');
+    panel.style.setProperty('--sdp-cell-gap', CELL_GAP + 'px');
+
+    const cellsFor = (list) => {
+        const cells = document.createElement('div');
+        cells.className = 'sdp-grid-cells';
+        cells.style.setProperty('--sdp-grid-cols', String(cols));
+        list.forEach((v) => cells.appendChild(makeCell(v)));
+        return cells;
+    };
+
+    const frag = document.createDocumentFragment();
+    if (cal) {
+        const wrap = document.createElement('div');
+        wrap.className = 'sdp-grid-cal';
+        const week = document.createElement('div');
+        week.className = 'sdp-grid-week';
+        ['日', '一', '二', '三', '四', '五', '六'].forEach((t) => {
+            const s = document.createElement('span');
+            s.textContent = t;
+            week.appendChild(s);
+        });
+        wrap.appendChild(week);
+        const grid = document.createElement('div');
+        grid.className = 'sdp-grid-cells';
+        grid.style.setProperty('--sdp-grid-cols', '7');
+        for (let i = 0; i < cal.offset; i++) {
+            const blank = document.createElement('span');
+            blank.className = 'sdp-grid-blank';
+            grid.appendChild(blank);
+        }
+        for (let d = 1; d <= cal.days; d++) {
+            grid.appendChild(makeCell(d, cal.isToday(d) ? 'today' : ''));
+        }
+        wrap.appendChild(grid);
+        frag.appendChild(wrap);
+    } else {
+        frag.appendChild(cellsFor(values));
+    }
+    __sdpGridScroll.innerHTML = '';
+    __sdpGridScroll.appendChild(frag);
+
+    __sdpGridEl.setAttribute('aria-label', (meta && meta.label) || (unit === 'h' ? '小时' : '分钟'));
+
+    let left = ar.left + ar.width / 2 - panelW / 2;
+    left = Math.max(bx1, Math.min(left, bx2 - panelW));
+    panel.style.left = Math.round(left) + 'px';
+
+    const fitsDown = best.totalH <= spaceBelow;
+    const fitsUp = best.totalH <= spaceAbove;
+    const openUp = fitsDown ? false : (fitsUp ? true : spaceAbove > spaceBelow);
+    const maxH = Math.max(cellPx + weekHead + pad * 2,
+        Math.min(best.totalH, openUp ? spaceAbove : spaceBelow, by2 - by1 - tailH));
+    panel.style.maxHeight = maxH + 'px';
+    const fittedH = maxH;
+
+    // 垂直：向下展开时尾巴占面板上缘 tailH；向上展开时占下缘 tailH；整体 clamp 在弹窗正文区内
+    let top = openUp
+        ? (ar.top - gap - tailH - fittedH)
+        : (ar.bottom + gap);
+    top = openUp
+        ? Math.max(by1, Math.min(top, by2 - tailH - fittedH))
+        : Math.max(by1 + tailH, Math.min(top, by2 - fittedH));
+    panel.style.bottom = 'auto';
+    panel.style.top = Math.round(top) + 'px';
+    panel.classList.toggle('sdp-grid-up', openUp);
+    panel.classList.toggle('sdp-grid-down', !openUp);
+
+    // 气泡尾巴：水平对准被点数字中心并 clamp 在圆角内，方向随锚定方向自动切换
+    const tail = __sdpGridEl.querySelector('.sdp-grid-tail');
+    if (tail) {
+        const tailW = 16, radius = 15;
+        const panelH = panel.offsetHeight || fittedH;   // 以实际渲染高度对齐，避免估算误差
+        const panelLeft = Math.round(left);
+        const centerX = ar.left + ar.width / 2;
+        const tx = Math.max(panelLeft + radius + tailW / 2,
+            Math.min(centerX, panelLeft + panelW - radius - tailW / 2));
+        tail.style.left = Math.round(tx - panelLeft - tailW / 2) + 'px';
+        if (openUp) {
+            tail.style.top = panelH + 'px';     // 面板在上：尾巴接在下缘，尖朝下指数字
+            tail.className = 'sdp-grid-tail apex-down';
+        } else {
+            tail.style.top = (-tailH) + 'px';   // 面板在下：尾巴接在上缘，尖朝上指数字
+            tail.className = 'sdp-grid-tail apex-up';
+        }
+    }
+
+    // 只在所属表单存在期间可见：表单关闭/切页/移除时立即销毁
+    __sdpGridWatchOwner(ownerModal || anchorEl);
+
+    // 错峰跃入：行优先 0/7/14… ms，封顶 60ms，配 150ms 动画 → 总时长 ≤ 210ms
+    let seq = 0;
+    __sdpGridScroll.querySelectorAll('.sdp-grid-cell').forEach((cell) => {
+        cell.style.setProperty('--d', Math.min(60, seq * 7) + 'ms');
+        seq++;
+    });
+
+    if (__sdpGridCloseTimer) { clearTimeout(__sdpGridCloseTimer); __sdpGridCloseTimer = 0; }
+    __sdpGridEl.classList.remove('closing');
+    __sdpGridEl.hidden = false;
+    document.body.classList.add('sdp-grid-lock');
+
+    // [v9.44.1] 点按展开同样给槽一个「张开」反馈：与长按滚轮共用 .open 竖线态
+    const gridBox = (anchorEl && anchorEl.closest) ? anchorEl.closest('.sdp-box') : null;
+    if (gridBox) { gridBox.classList.remove('closing'); gridBox.classList.add('open'); }
+    __sdpGridState = {
+        mode: mode, scene: scene, unit: unit, ctx: effCtx,
+        origin: cur, openedAt: performance.now(), box: gridBox
+    };
+
+    // 当前值滚到视口中间，长列表也能一眼看到位置
+    requestAnimationFrame(() => {
+        const sc = __sdpGridScroll;
+        const sel = sc && sc.querySelector('.sdp-grid-cell.sel');
+        if (!sel) return;
+        const sr = sc.getBoundingClientRect();
+        const cr = sel.getBoundingClientRect();
+        sc.scrollTop += (cr.top - sr.top) - (sc.clientHeight - cr.height) / 2;
+    });
+    __sdpHaptic(4);
+}
+
+function __sdpGridCommit(v) {
+    const st = __sdpGridState;
+    if (!st) return;
+    let now = st.origin;
+    try { now = st.ctx.value(st.mode, st.scene, st.unit); } catch (e) { /* 忽略 */ }
+    if (v !== now) {
+        try { st.ctx.write(st.mode, st.scene, st.unit, v); }
+        catch (e) { console.warn('[sdp-grid] 写入失败:', e?.message || e); }
+        __sdpAudio.click(1);
+        __sdpHaptic(4);
+    }
+    __sdpGridClose();
+}
+
+// [v9.44.1] 监听所属表单/弹窗：一旦被隐藏或移出文档，浮层立即退场并销毁节点
+function __sdpGridWatchOwner(owner) {
+    __sdpGridUnwatchOwner();
+    if (!owner || !owner.nodeType || owner === document.body) return;
+    __sdpGridOwnerObserver = new MutationObserver(() => {
+        if (!__sdpGridState) return;
+        const cs = getComputedStyle(owner);
+        if (!document.contains(owner) || cs.display === 'none' || cs.visibility === 'hidden'
+            || owner.getClientRects().length === 0) {
+            __sdpGridClose();
+        }
+    });
+    __sdpGridOwnerObserver.observe(document.body, {
+        childList: true, subtree: true,
+        attributes: true, attributeFilter: ['class', 'style', 'hidden']
+    });
+}
+
+function __sdpGridUnwatchOwner() {
+    if (__sdpGridOwnerObserver) {
+        __sdpGridOwnerObserver.disconnect();
+        __sdpGridOwnerObserver = null;
+    }
+}
+
+function __sdpGridClose() {
+    if (!__sdpGridState) return;
+    const gridBox = __sdpGridState.box || null;
+    __sdpGridState = null;
+    // [v9.44.1] 收起时竖线回到闭合态（短促回落，不改变数字本身）
+    if (gridBox) {
+        gridBox.classList.remove('open');
+        gridBox.classList.add('closing');
+        setTimeout(() => gridBox.classList.remove('closing'), 160);
+    }
+    document.body.classList.remove('sdp-grid-lock');
+    __sdpGridUnwatchOwner();
+    const el = __sdpGridEl;
+    if (!el) return;
+    el.classList.add('closing');
+    if (__sdpGridCloseTimer) clearTimeout(__sdpGridCloseTimer);
+    __sdpGridCloseTimer = setTimeout(() => {
+        __sdpGridCloseTimer = 0;
+        if (el.parentNode) el.parentNode.removeChild(el);
+        __sdpGridEl = null;
+        __sdpGridScroll = null;
+    }, 100);
+}
+
+// [v9.44.1] Android 返回键：优先关闭点按网格 / 轻点展开的滚轮，返回 '1' 表示已消费
+window.__tbBackInterceptor = function () {
+    if (__sdpGridState) { __sdpGridClose(); return '1'; }
+    if (__sdpCur && __sdpCur.pinned) { __sdpCancel(); return '1'; }
+    return '0';
+};
 
 /* 遮挡处理：中心行钉死在被按数字原位，不做整列上抬。
    手指遮挡当前值时，靠上下相邻值（±1）实时可见来判断位置；
@@ -6337,7 +6846,7 @@ function __sdpBindDigits(root, ctx) {
         const unit = el.dataset.sdpUnit;
         if (!scene || (unit !== 'h' && unit !== 'm')) return;
 
-        let timer = 0, sx = 0, sy = 0, pid = null, live = false;
+        let timer = 0, sx = 0, sy = 0, ly = 0, pid = null, live = false;
 
         const clearPress = () => {
             if (timer) { clearTimeout(timer); timer = 0; }
@@ -6347,7 +6856,7 @@ function __sdpBindDigits(root, ctx) {
         el.addEventListener('pointerdown', (e) => {
             if (e.button !== undefined && e.button !== 0) return;
             __sdpAudio.init();                  // 用户手势内解锁音频
-            sx = e.clientX; sy = e.clientY; pid = e.pointerId; live = false;
+            sx = e.clientX; sy = e.clientY; ly = e.clientY; pid = e.pointerId; live = false;
             el.classList.remove('pressing');
             void el.offsetWidth;                // 重启动进度线
             el.classList.add('pressing');
@@ -6358,12 +6867,14 @@ function __sdpBindDigits(root, ctx) {
                 timer = 0;
                 el.classList.remove('pressing');
                 live = true;                    // 关键：同一根手指继续用，不抬手
-                __sdpOpen(mode, scene, unit, el, pid, sy, false, ctx);
+                // 以长按成立时的实际位置为拖动起点，避免死区内的小位移造成起手跳一下
+                __sdpOpen(mode, scene, unit, el, pid, ly, false, ctx);
             }, __SDP_LONG_PRESS);
         });
 
         el.addEventListener('pointermove', (e) => {
             if (e.pointerId !== pid) return;
+            ly = e.clientY;
             if (!live) {
                 if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) clearPress();
                 return;
@@ -6379,7 +6890,16 @@ function __sdpBindDigits(root, ctx) {
                 if (timer) clearPress();
                 const tapPid = pid;
                 pid = null;
-                if (isTap) __sdpOpen(mode, scene, unit, el, tapPid, sy, true, ctx);
+                if (isTap) {
+                    // [v9.44.1] 点击路径：上下文声明 tapPick 时弹数字网格；
+                    // 未声明（睡眠、提醒、导出、年份等）仍保持原来的轻点展开滚轮
+                    const effCtx = ctx || __sdpBaseCtx;
+                    const pick = (effCtx && typeof effCtx.tapPick === 'function')
+                        ? effCtx.tapPick(mode, scene, unit)
+                        : null;
+                    if (pick) __sdpGridOpen(mode, scene, unit, effCtx, pick, el);
+                    else __sdpOpen(mode, scene, unit, el, tapPid, sy, true, ctx);
+                }
                 return;
             }
             live = false;
@@ -6501,6 +7021,7 @@ function __dtwPaint(inp) {
         const part = (cfg.kind === 'time') ? (num.dataset.sdpUnit === 'h' ? 'h' : 'mi') : cfg.part;
         const text = p ? (part === 'y' ? String(p.y) : __DTW_PAD2(p[part])) : '—';
         if (num.textContent !== text) num.textContent = text;
+        num.classList.toggle('sdp-empty', text === '—');
     });
 }
 

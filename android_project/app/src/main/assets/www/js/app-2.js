@@ -3056,7 +3056,7 @@ function showTaskModal() {
     if (noteToggle) { noteToggle.checked = false; toggleTaskNoteInput(false); }
     // [v9.14.0] 重置背景图开关与预览
     const bgToggle = document.getElementById('isTaskBgToggle');
-    if (bgToggle) { bgToggle.checked = false; toggleTaskBgInput(false); }
+    if (bgToggle) { bgToggle.checked = false; toggleTaskBgInput(false, { scroll: false }); }
 
     populateAppSuggestions();
     const appInput = document.getElementById('taskAppPackage');
@@ -3091,6 +3091,8 @@ function showTaskModal() {
     if (typeof __dtwRefresh === 'function') __dtwRefresh('reminderDateTime');
     document.getElementById('taskModal').classList.add('show'); 
     __taskWheelInstall();
+    __tbApplyTaskBgStyleChips();
+    __tbRenderTaskBgJob();
 }
 function hideTaskModal() { document.getElementById('taskModal').classList.remove('show'); __taskWheelRelease(); clearFormErrors(); }
 function editTask(task) { 
@@ -3163,7 +3165,7 @@ function editTask(task) {
     // [v9.14.0] 编辑时回填背景图
     const hasBg = !!(task.backgroundImage);
     const bgToggle = document.getElementById('isTaskBgToggle');
-    if (bgToggle) { bgToggle.checked = hasBg; toggleTaskBgInput(hasBg); }
+    if (bgToggle) { bgToggle.checked = hasBg; toggleTaskBgInput(hasBg, { scroll: false }); }
     updateTaskBgPreview(task.backgroundImage || '');
     // [v7.22.1] 编辑时自适应备注高度
     const noteEl = document.getElementById('taskNote');
@@ -3220,6 +3222,8 @@ function editTask(task) {
     if (typeof __dtwRefresh === 'function') __dtwRefresh('reminderDateTime');
     document.getElementById('taskModal').classList.add('show'); 
     __taskWheelInstall();
+    __tbApplyTaskBgStyleChips();
+    __tbRenderTaskBgJob();
 }
 
 /**
@@ -3658,7 +3662,7 @@ function __taskTimePaint() {
 }
 const __TASK_WHEEL_CTX = {
     spec(mode, scene, unit) {
-        return unit === 'h' ? { min: 0, max: 99, step: 1 } : { min: 0, max: 59, step: 1 };
+        return unit === 'h' ? { min: 0, max: 23, step: 1 } : { min: 0, max: 59, step: 1 };
     },
     value(mode, scene, unit) {
         const total = __taskTimeTotal(scene);
@@ -3673,7 +3677,11 @@ const __TASK_WHEEL_CTX = {
         if (input) input.value = String(h * 60 + m);
         __taskTimePaint();
     },
-    paint() { __taskTimePaint(); }
+    paint() { __taskTimePaint(); },
+    // [v9.44.1] 点击路径：数字网格选择；长按仍走原地数字滚轮
+    tapPick(mode, scene, unit) {
+        return { label: unit === 'h' ? '小时' : '分钟' };
+    }
 };
 function __taskWheelInstall() {
     if (typeof __sdpUseContext !== 'function' || typeof __sdpBindDigits !== 'function') return;
@@ -3698,13 +3706,23 @@ function toggleTaskNoteInput(forceState) {
 }
 
 // [v9.14.0] 任务卡片背景图开关切换
-function toggleTaskBgInput(forceState) {
+// [v9.44.1] 打开时自动滚动到 AI 生成按钮，省掉"开关后还要手动上滑"的一步
+function toggleTaskBgInput(forceState, opts = {}) {
     const isEnabled = typeof forceState === 'boolean' ? forceState : document.getElementById('isTaskBgToggle').checked;
-    document.getElementById('taskBgInputGroup').classList.toggle('hidden', !isEnabled);
+    const group = document.getElementById('taskBgInputGroup');
+    group.classList.toggle('hidden', !isEnabled);
     if (!isEnabled) {
         document.getElementById('taskBackgroundImage').value = '';
         updateTaskBgPreview('');
+        return;
     }
+    if (opts && opts.scroll === false) return;
+    requestAnimationFrame(() => {
+        const anchor = document.getElementById('taskBgAiBtn') || group;
+        if (!anchor || typeof anchor.scrollIntoView !== 'function') return;
+        try { anchor.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+        catch (e) { anchor.scrollIntoView(); }
+    });
 }
 
 // [v9.14.0] 更新背景图预览
@@ -7394,14 +7412,14 @@ function calculateHabitReward(task, streak) {
 }
 
 // --- Backdate Modal ---
-// [v9.45.0] 补录弹窗 · 长按数字滚轮（两种录入方式同屏 + 睡眠闹钟式联动）
+// [v9.44.1] 补录弹窗 · 长按数字滚轮（两种录入方式同屏 + 睡眠闹钟式联动）
 // 复用 app-sleep.js 的 SleepDurationWheel / sdp 长按引擎（同一 420ms 阈值、8px 容差、
 // 闭合竖线→半包括号 240ms 形变、10ms 振动与齿轮音效），这里只提供「字段读写 + 刷新 + 联动」适配层。
 // 原则：滚轮不改变任何落库口径 —— 值仍写回原有 input，
 //       时刻仍以 HH:MM 交给 saveBackdate 的原解析，时长仍按「小时 + 分钟」写入。
 const __BD_PAD2 = (v) => (v < 10 ? '0' + v : String(v));
 
-// [v9.45.0] 两栏同屏后，用「最后一次被用户拖动的那一侧」判断提交口径：
+// [v9.44.1] 两栏同屏后，用「最后一次被用户拖动的那一侧」判断提交口径：
 // 拖过时长＝按时长；拖过开始/结束＝按起止时间。打开弹窗默认按时长（与改造前一致）。
 let __bdTouchedSide = 'duration';
 
@@ -7427,6 +7445,13 @@ function __bdGetInt(id) {
     return isNaN(v) ? 0 : v;
 }
 
+// [v9.44.1] 补录次数（无严格上限，选择器给 1–99 的实用软上限）
+function __bdGetCount() {
+    const el = document.getElementById('backdateCount');
+    const v = parseInt(el && el.value, 10);
+    return isNaN(v) ? 1 : Math.max(1, v);
+}
+
 // 时长的唯一换算（0–1439 分钟）
 function __bdGetDurMin() {
     return Math.max(0, Math.min(1439, __bdGetInt('backdateHours') * 60 + __bdGetInt('backdateMinutes')));
@@ -7447,7 +7472,7 @@ function __bdSetTimeMin(id, total) {
     document.getElementById(id).value = __BD_PAD2(Math.floor(v / 60)) + ':' + __BD_PAD2(v % 60);
 }
 
-// [v9.45.0] 补录日期（年 / 月 / 日）：原 #backdateDate 仍是唯一取值来源
+// [v9.44.1] 补录日期（年 / 月 / 日）：原 #backdateDate 仍是唯一取值来源
 function __bdGetDateParts() {
     const v = (document.getElementById('backdateDate') || {}).value || '';
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
@@ -7473,7 +7498,7 @@ function __bdWriteDate(scene, v) {
     __bdPaint();
 }
 
-// [v9.45.0] 联动唯一入口（对齐睡眠闹钟：起始时刻为锚点，结束 = 开始 + 时长）
+// [v9.44.1] 联动唯一入口（对齐睡眠闹钟：起始时刻为锚点，结束 = 开始 + 时长）
 // 改时长 / 改开始 → 只动结束；改结束 → 只动时长，保证「结束 − 开始 = 时长」恒成立。
 function __bdSyncFromDuration() {
     __bdSetTimeMin('backdateEndTime', __bdGetTimeMin('backdateStartTime') + __bdGetDurMin());
@@ -7501,13 +7526,19 @@ function __bdPaint() {
     setText('#bdDateWheel .sdp-field[data-sdp-scene="bdDateY"] .sdp-num', String(dp.y));
     setText('#bdDateWheel .sdp-field[data-sdp-scene="bdDateM"] .sdp-num', __BD_PAD2(dp.m));
     setText('#bdDateWheel .sdp-field[data-sdp-scene="bdDateD"] .sdp-num', __BD_PAD2(dp.d));
+    // 补录次数
+    setText('#backdateCountMode .sdp-field[data-sdp-scene="bdCount"] .sdp-num', String(__bdGetCount()));
 }
 
 const __BD_WHEEL_CTX = {
     // 小时 0–23；分钟 0–59、步长 1（补录里所有分钟滚轮均按 1 分钟微调；时刻列由引擎按 mode==='time' 循环）
-    // 日期：年 2000–2100（原生日期框原本也不限制上限，超未来仍由原日期校验拦截）、月 1–12、日 1–当月天数
+    // 日期：年 = 当前年份 ±10（共 21 项，避免 2000–2100 全量）、月 1–12、日 1–当月天数
     spec(mode, scene, unit) {
-        if (scene === 'bdDateY') return { min: 2000, max: 2100, step: 1 };
+        if (scene === 'bdCount') return { min: 1, max: 99, step: 1 };
+        if (scene === 'bdDateY') {
+            const y = new Date().getFullYear();
+            return { min: y - 10, max: y + 10, step: 1 };
+        }
         if (scene === 'bdDateM') return { min: 1, max: 12, step: 1 };
         if (scene === 'bdDateD') {
             const p = __bdGetDateParts();
@@ -7516,6 +7547,7 @@ const __BD_WHEEL_CTX = {
         return unit === 'h' ? { min: 0, max: 23, step: 1 } : { min: 0, max: 59, step: 1 };
     },
     value(mode, scene, unit) {
+        if (scene === 'bdCount') return __bdGetCount();
         if (scene === 'bdDateY' || scene === 'bdDateM' || scene === 'bdDateD') {
             const p = __bdGetDateParts();
             return scene === 'bdDateY' ? p.y : (scene === 'bdDateM' ? p.m : p.d);
@@ -7530,6 +7562,11 @@ const __BD_WHEEL_CTX = {
         return unit === 'h' ? parts.h : parts.m;
     },
     write(mode, scene, unit, v) {
+        if (scene === 'bdCount') {
+            document.getElementById('backdateCount').value = String(Math.max(1, Math.min(99, v)));
+            __bdPaint();
+            return;
+        }
         if (scene === 'bdDateY' || scene === 'bdDateM' || scene === 'bdDateD') {
             __bdWriteDate(scene, v);   // 日期不参与时长/时刻联动，也不改变提交口径
             return;
@@ -7553,7 +7590,16 @@ const __BD_WHEEL_CTX = {
         }
         __bdPaint();
     },
-    paint() { __bdPaint(); }
+    paint() { __bdPaint(); },
+    // [v9.44.1] 点击路径：日期（月/日）、时刻、时长改用数字网格；
+    // 年份（当前年份 ±10）暂不做网格，保持原来的长按 / 轻点滚轮
+    tapPick(mode, scene, unit) {
+        if (scene === 'bdCount') return { label: '次' };
+        if (scene === 'bdDateY') return null;
+        if (scene === 'bdDateM') return { label: '月' };
+        if (scene === 'bdDateD') return { label: '日' };
+        return { label: unit === 'h' ? '小时' : '分钟' };
+    }
 };
 
 // 登记上下文 + 绑定长按手势（仅补录弹窗打开期间生效，避免影响睡眠设置）
@@ -7584,7 +7630,7 @@ function showBackdateModal(taskId) {
     document.getElementById('backdateDate').value = `${yyyy}-${mm}-${dd}`;
     
     // Reset forms
-    // [v9.45.0] 两种录入方式同屏，默认值保持上一轮：时长 0 时 30 分；起止时刻以当前时间为基准。
+    // [v9.44.1] 两种录入方式同屏，默认值保持上一轮：时长 0 时 30 分；起止时刻以当前时间为基准。
     //   为保证「结束 − 开始 = 时长」从打开起就成立，开始＝当前时刻、结束＝开始＋30 分钟（跨零点循环）。
     const now = new Date();
     const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -7612,13 +7658,13 @@ function showBackdateModal(taskId) {
     if (typeof __dtwRefresh === 'function') __dtwRefresh('backdateOccurredTime');
 
     document.getElementById('backdateModal').classList.add('show');
-    // [v9.45.0] 登记长按滚轮上下文并刷新数字（真实值仍由隐藏输入框持有）
+    // [v9.44.1] 登记长按滚轮上下文并刷新数字（真实值仍由隐藏输入框持有）
     __bdInstallWheelContext();
     __bdPaint();
 }
 
 function hideBackdateModal() {
-    // [v9.45.0] 关闭弹窗时收起可能展开的数字列并解除上下文（不影响睡眠设置的长按滚轮）
+    // [v9.44.1] 关闭弹窗时收起可能展开的数字列并解除上下文（不影响睡眠设置的长按滚轮）
     __bdReleaseWheelContext();
     document.getElementById('backdateModal').classList.remove('show');
     currentBackdateTaskId = null;
@@ -7638,11 +7684,11 @@ async function saveBackdate(event) {
     
     const dateStr = document.getElementById('backdateDate').value;
     if (!dateStr) { showAlert('请选择补记日期'); return; }
-    // [v9.45.0] 日期改长按滚轮后，原 #backdateDate 变为隐藏（不再触发原生 max 校验），
+    // [v9.44.1] 日期改长按滚轮后，原 #backdateDate 变为隐藏（不再触发原生 max 校验），
     // 因此把「不能晚于今天」这条原规则显式保留在这里（规则本身未变）
     if (dateStr > getLocalDateString(new Date())) { showAlert('补记日期不能晚于今天'); return; }
 
-    // [v9.45.0] 两种录入方式同屏：以用户最后一次实际拖动的那一侧决定校验分支与 occurredAt 口径
+    // [v9.44.1] 两种录入方式同屏：以用户最后一次实际拖动的那一侧决定校验分支与 occurredAt 口径
     // （拖过时长＝按时长；拖过开始/结束＝按起止时间；全程未拖动＝按时长，与改造前默认一致）
     if (currentBackdateMode !== 'count') {
         currentBackdateMode = (__bdTouchedSide === 'range') ? 'range' : 'duration';

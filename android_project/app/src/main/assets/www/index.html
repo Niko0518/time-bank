@@ -3504,13 +3504,13 @@
             <form id="backdateForm" onsubmit="saveBackdate(event)">
                 <input type="hidden" id="backdateTaskId">
 
-                <div class="bd-task-summary">
-                    <span class="bd-task-label">任务名称</span>
+                <div class="bd-task-summary bd-field">
+                    <div class="bd-field-label">任务名称</div>
                     <p id="backdateTaskName" class="bd-task-name"></p>
                 </div>
 
-                <section class="bd-card bd-date-card" aria-labelledby="bdDateTitle">
-                    <div class="bd-card-title" id="bdDateTitle">补录日期</div>
+                <section class="bd-date-card bd-field" aria-labelledby="bdDateTitle">
+                    <div class="bd-field-label" id="bdDateTitle">补录日期</div>
                     <!-- 年 / 月 / 日复用既有 sdp 滚轮；隐藏日期输入仍是唯一取值与校验来源。 -->
                     <input type="date" id="backdateDate" class="form-input" hidden>
                     <div class="bd-date-grid" id="bdDateWheel">
@@ -3529,15 +3529,13 @@
                     </div>
                 </section>
 
-                <section class="bd-card bd-period-card" aria-labelledby="bdPeriodTitle">
-                    <div class="bd-section-head">
-                        <div class="bd-card-title" id="bdPeriodTitle">补录时段</div>
-                    </div>
-
+                <section class="bd-period-card">
                     <!-- 仅按次类任务显示；留空仍只记录日期，可信度与落库规则不变。 -->
-                    <div id="backdateOccurredTimeGroup" class="bd-occurred">
-                        <label class="form-label" for="backdateOccurredTime">发生时刻（可选）</label>
-                        <input type="time" id="backdateOccurredTime" class="form-input" data-dtw-size="compact">
+                    <div id="backdateOccurredTimeGroup" class="bd-occurred bd-field">
+                        <div class="bd-block-title">发生时刻（可选）</div>
+                        <div class="bd-occurred-line">
+                            <input type="time" id="backdateOccurredTime" class="form-input">
+                        </div>
                         <div class="error-message" id="backdateOccurredTimeError"></div>
                     </div>
 
@@ -3549,7 +3547,7 @@
                         <input type="time" id="backdateStartTime" class="form-input" hidden>
                         <input type="time" id="backdateEndTime" class="form-input" hidden>
 
-                        <div class="bd-duration-block">
+                        <div class="bd-duration-block bd-field">
                             <div class="bd-block-title">持续时长</div>
                             <div class="bd-dur-grid">
                                 <div class="bd-dur-cell">
@@ -3571,7 +3569,7 @@
                         <div class="bd-sync-divider" aria-hidden="true"><span>时长与起止时刻同步</span></div>
 
                         <div class="bd-time-grid">
-                            <div class="bd-time-block">
+                            <div class="bd-time-block bd-field">
                                 <div class="bd-block-title">开始时刻</div>
                                 <div class="bd-time-line">
                                     <div class="sdp-field" data-sdp-scene="bdStart" data-sdp-mode="time">
@@ -3582,7 +3580,7 @@
                                 </div>
                                 <div class="error-message bd-col-error" id="backdateStartTimeError"></div>
                             </div>
-                            <div class="bd-time-block">
+                            <div class="bd-time-block bd-field">
                                 <div class="bd-block-title">结束时刻</div>
                                 <div class="bd-time-line">
                                     <div class="sdp-field" data-sdp-scene="bdEnd" data-sdp-mode="time">
@@ -3596,11 +3594,14 @@
                         </div>
                     </div>
 
-                    <div id="backdateCountMode" class="hidden">
+                    <div id="backdateCountMode" class="bd-field hidden">
+                        <label class="bd-field-label" for="backdateCount">补录次数 *</label>
                         <div class="bd-count-row">
-                            <label class="form-label" for="backdateCount">补录次数 *</label>
                             <div class="input-group">
-                                <input type="number" id="backdateCount" class="form-input" value="1" min="1">
+                                <input type="number" id="backdateCount" class="form-input" value="1" min="1" hidden>
+                                <div class="sdp-field" data-sdp-scene="bdCount" data-sdp-mode="duration">
+                                    <span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="补录次数，轻点或长按选择">1</span></span>
+                                </div>
                                 <span>次</span>
                             </div>
                         </div>
