@@ -49,6 +49,15 @@ public class WebAppInterface {
 
     Context mContext;
 
+    // [v9.45.0] 本应用写入系统时钟的固定标签（互斥清理 / 去重时按这些标签 DISMISS）
+    private static final String[] SYSTEM_ALARM_LABELS = {
+            "🌙 Time Bank 起床提醒",
+            "💤 Time Bank 小睡提醒",
+            "Time Bank 起床提醒",
+            "Time Bank 小睡提醒",
+            "Time Bank 睡眠提醒"
+    };
+
     WebAppInterface(Context c) {
         mContext = c;
     }
@@ -1136,9 +1145,25 @@ public class WebAppInterface {
             android.app.PendingIntent pendingIntent = android.app.PendingIntent.getBroadcast(mContext, alarmId, intent, flags);
             android.app.AlarmManager alarmManager = (android.app.AlarmManager) mContext.getSystemService(Context.ALARM_SERVICE);
             alarmManager.cancel(pendingIntent);
+            // [v9.45.0] 同时停掉"正在响"的铃声与通知（旧实现只撤 PendingIntent，响着的声音停不了）
+            AlarmRingService.stop(mContext, alarmId);
             android.util.Log.d("TimeBank", "Alarm cancelled with ID " + alarmId);
         } catch (Exception e) {
             android.util.Log.e("TimeBank", "cancelAlarmWithId error", e);
+        }
+    }
+
+    // [v9.45.0] 立即停止应用内闹钟的响铃（不传 id 表示停全部）
+    @JavascriptInterface
+    public void stopAlarmRing(int alarmId) {
+        try {
+            if (alarmId > 0) {
+                AlarmRingService.stop(mContext, alarmId);
+            } else {
+                AlarmRingService.stopAll(mContext);
+            }
+        } catch (Exception e) {
+            android.util.Log.e("TimeBank", "stopAlarmRing error", e);
         }
     }
 
@@ -1158,9 +1183,10 @@ public class WebAppInterface {
             android.app.AlarmManager alarmManager = (android.app.AlarmManager) mContext.getSystemService(Context.ALARM_SERVICE);
             alarmManager.cancel(pi);
 
-            // 2. 关闭正在响的闹铃通知（AlarmReceiver 用 alarmId 作为 notifyId，任务闹钟=1）
+            // 2. [v9.45.0] 关闭正在响的铃声（应用内闹钟由 AlarmRingService 发声，统一在这里停）
+            AlarmRingService.stop(mContext, 1);
             android.app.NotificationManager notificationManager = (android.app.NotificationManager) mContext.getSystemService(Context.NOTIFICATION_SERVICE);
-            notificationManager.cancel(1);
+            notificationManager.cancel(AlarmRingService.notifyIdFor(1));
 
             android.util.Log.d("TimeBank", "cancelTaskAlarm: task alarm & ringtone cancelled");
         } catch (Exception e) {
@@ -1221,6 +1247,53 @@ public class WebAppInterface {
         }
     }
 
+    // [v9.45.0] 应用内/系统闹钟互斥：切到「应用内」或「不启用」时，清掉之前交给系统时钟的闹钟。
+    // 系统时钟没有"列出全部闹钟"的公开接口，只能按我们自己的固定标签逐条 DISMISS（尽力而为）。
+    @JavascriptInterface
+    public String dismissAllSystemAlarms() {
+        JSONObject result = new JSONObject();
+        try {
+            if (ContextCompat.checkSelfPermission(mContext, Manifest.permission.SET_ALARM) != PackageManager.PERMISSION_GRANTED) {
+                result.put("success", false);
+                result.put("reason", "missing_set_alarm_permission");
+                return result.toString();
+            }
+            int attempts = 0;
+            for (String label : SYSTEM_ALARM_LABELS) {
+                attempts += dismissSystemAlarmByLabelQuiet(label) ? 1 : 0;
+            }
+            result.put("success", true);
+            result.put("attempts", attempts);
+            android.util.Log.d("TimeBank", "dismissAllSystemAlarms attempts=" + attempts);
+        } catch (Exception e) {
+            try {
+                result.put("success", false);
+                result.put("reason", "exception");
+                result.put("error", e.getClass().getSimpleName());
+            } catch (Exception ignored) { }
+            android.util.Log.e("TimeBank", "dismissAllSystemAlarms error", e);
+        }
+        return result.toString();
+    }
+
+    // [v9.45.0] 同步系统闹钟前先取消同标签的旧闹钟，避免每次创建堆出多条系统闹钟
+    private boolean dismissSystemAlarmByLabelQuiet(String label) {
+        try {
+            Intent dismiss = new Intent(AlarmClock.ACTION_DISMISS_ALARM)
+                    .putExtra(AlarmClock.EXTRA_MESSAGE, label)
+                    .putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_LABEL)
+                    // [v9.45.0] 静默取消：不允许因为清理系统闹钟把系统时钟页面拉到前台
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (dismiss.resolveActivity(mContext.getPackageManager()) == null) return false;
+            mContext.startActivity(dismiss);
+            return true;
+        } catch (Exception e) {
+            android.util.Log.w("TimeBank", "dismissSystemAlarmByLabelQuiet failed: " + label + " / " + e.getMessage());
+            return false;
+        }
+    }
+
     // [v7.19.0] 检查系统时钟闹钟能力（用于“关机后由系统闹钟接管”的兜底链路）
     @JavascriptInterface
     public boolean canSetSystemAlarm() {
@@ -1249,6 +1322,9 @@ public class WebAppInterface {
 
             Calendar calendar = Calendar.getInstance();
             calendar.setTimeInMillis(triggerAtMillis);
+
+            // [v9.45.0] 先清掉同标签旧闹钟，避免重复创建
+            dismissSystemAlarmByLabelQuiet(label != null ? label : "Time Bank 起床提醒");
 
             Intent intent = new Intent(AlarmClock.ACTION_SET_ALARM)
                     .putExtra(AlarmClock.EXTRA_HOUR, calendar.get(Calendar.HOUR_OF_DAY))
@@ -1303,6 +1379,9 @@ public class WebAppInterface {
                 result.put("reason", "no_alarm_app");
                 return result.toString();
             }
+
+            // [v9.45.0] 先清掉同标签旧闹钟，避免每次同步都新建一条（系统闹钟越堆越多）
+            dismissSystemAlarmByLabelQuiet(alarmLabel);
 
             Intent skipUiIntent = new Intent(AlarmClock.ACTION_SET_ALARM)
                     .putExtra(AlarmClock.EXTRA_HOUR, calendar.get(Calendar.HOUR_OF_DAY))
@@ -1408,6 +1487,8 @@ public class WebAppInterface {
             Intent dismissByLabel = new Intent(AlarmClock.ACTION_DISMISS_ALARM)
                     .putExtra(AlarmClock.EXTRA_MESSAGE, alarmLabel)
                     .putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_LABEL)
+                    // [v9.45.0] 静默取消，避免拉起系统时钟页面
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 
             if (dismissByLabel.resolveActivity(mContext.getPackageManager()) != null) {
@@ -1440,6 +1521,8 @@ public class WebAppInterface {
                         .putExtra(AlarmClock.EXTRA_HOUR, calendar.get(Calendar.HOUR_OF_DAY))
                         .putExtra(AlarmClock.EXTRA_MINUTES, calendar.get(Calendar.MINUTE))
                         .putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME)
+                        // [v9.45.0] 静默取消，避免拉起系统时钟页面
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 
                 if (dismissByTime.resolveActivity(mContext.getPackageManager()) != null) {

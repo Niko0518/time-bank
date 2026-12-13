@@ -16,6 +16,10 @@ local.properties
 
 cloudbase-functions/timebankSync/node_modules/
 cloudbase-functions/timebankAI/node_modules/
+cloudbase-functions/generateTaskImage/node_modules/
+
+# 生图桥本地部署配置（含共享密钥，严禁入库）
+cloudbaserc.*.local.json
 
 # ZIP 部署包（本地临时文件）
 timebankSync.zip
@@ -61,6 +65,21 @@ android_project/app/src/main/assets/www/assets/
 .dbg/
 grok-icon-study/
 test-invoke.json
+/2026-11-*/
+/backup/
+/shots/
+/s1.png
+/s2.png
+/s3.png
+/s4.png
+/*.patch
+/.trae-html-share-packages/
+
+# AI 工具临时产物（附件上传、预览、草稿、构建日志）
+/.trae/attachments/
+/.trae/previews/
+/.trae/specs/
+.trae/build-*.log
 
 # 签名密钥 / 激活码 / 凭据（严禁入库：泄漏等于他人可签发同包名安装包）
 *.jks

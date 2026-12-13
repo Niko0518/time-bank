@@ -129,7 +129,7 @@ const AI_ASSISTANT_SERVICE = {
     /**
      * 通过 HTTP 访问服务调用云函数（绕过 callFunction 15s 超时限制）
      */
-    async callViaHTTP(action, data, timeoutMs = 60000) {
+    async callViaHTTP(action, data, timeoutMs = 60000, opts = {}) {
         let openid = null;
         try {
             const authInstance = typeof auth !== 'undefined' ? auth : null;
@@ -168,6 +168,28 @@ const AI_ASSISTANT_SERVICE = {
 
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
+        // [v9.44.1] 支持外部取消：把调用方的 abortSignal 接到本次 fetch 上
+        const externalSignal = opts && opts.signal;
+        let externalAbortHandler = null;
+        let userAborted = false;
+        if (externalSignal) {
+            if (externalSignal.aborted) {
+                userAborted = true;
+                controller.abort();
+            } else if (typeof externalSignal.addEventListener === 'function') {
+                externalAbortHandler = () => {
+                    userAborted = true;
+                    controller.abort();
+                };
+                externalSignal.addEventListener('abort', externalAbortHandler, { once: true });
+            }
+        }
+        const cleanupAbort = () => {
+            clearTimeout(timer);
+            if (externalAbortHandler && externalSignal && typeof externalSignal.removeEventListener === 'function') {
+                externalSignal.removeEventListener('abort', externalAbortHandler);
+            }
+        };
 
         try {
             const response = await fetch(this.HTTP_ENDPOINT, {
@@ -176,7 +198,7 @@ const AI_ASSISTANT_SERVICE = {
                 body: body,
                 signal: controller.signal
             });
-            clearTimeout(timer);
+            cleanupAbort();
             if (!response.ok) {
                 if (response.status === 413) {
                     throw new Error('请求数据过大(413)，请尝试减少数据量后重试');
@@ -186,7 +208,10 @@ const AI_ASSISTANT_SERVICE = {
             const result = await response.json();
             return { result };
         } catch (error) {
-            clearTimeout(timer);
+            cleanupAbort();
+            if (userAborted) {
+                throw new Error('已取消');
+            }
             if (error.name === 'AbortError') {
                 throw new Error(`AI 服务响应超时(${timeoutMs/1000}秒)，请稍后重试`);
             }
@@ -281,7 +306,7 @@ ${typeText ? `- 类型：${typeText}` : ''}
 【重要】只输出视觉描述本身，不要任何解释、标题、Markdown 符号、列表项或前缀。直接输出一段连贯的中文描述。`;
 
         // [v9.37.2] 改走套餐内资源点通道（混元 hy3）：不再依赖用户自费的 MiniMax Key，
-        // 与生图链路（云函数 hunyuan-image）统一到同一份套餐额度内
+        // 与生图链路（云函数 Hy-Image-3.5-preview）统一到同一份套餐额度内
         const text = await this.callAI(prompt, {
             provider: 'cloudbase',
             model: this.CLOUDBASE_AI.defaultModel,
@@ -294,8 +319,8 @@ ${typeText ? `- 类型：${typeText}` : ''}
     },
 
     /**
-     * [v9.36.0] 生成任务卡片背景图：改用腾讯云 CloudBase 资源点 hunyuan-image（替代 MiniMax image-01）
-     * 生图在云函数 timebankAI.generateTaskImage 完成（零边际成本，无需用户自填 Key）。
+     * [v9.44.1] 生成任务卡片背景图：使用小程序成长计划生图资源包 Hy-Image-3.5-preview
+     * 生图在云函数 timebankAI.generateTaskImage 完成（资源包仅限小程序云函数/云托管/控制台调用，Web 不直连）。
      * @param {object} taskInfo - { name, note, category, colorHex, type }
      * @param {object} [options] - { aspectRatio, prompt, timeoutMs, onProgress, abortSignal }
      * @returns {Promise<{base64: string, mimeType: string, visualDescription: string}>}
@@ -323,6 +348,10 @@ ${typeText ? `- 类型：${typeText}` : ''}
             },
             aspectRatio: options.aspectRatio || '3:2'
         };
+        // [v9.44.1] 画风选择：透传给云函数，由 STYLE_PRESETS 转成提示词
+        if (options.style && String(options.style).trim()) {
+            payload.style = String(options.style).trim().slice(0, 32);
+        }
         // timebot 一句话生图：直接传用户描述作为图片 prompt
         if (options.prompt && String(options.prompt).trim()) {
             payload.prompt = String(options.prompt).trim();
@@ -332,12 +361,20 @@ ${typeText ? `- 类型：${typeText}` : ''}
 
         let res;
         try {
-            const httpRes = await this.callViaHTTP('generateTaskImage', payload, options.timeoutMs || 120000);
+            const httpRes = await this.callViaHTTP(
+                'generateTaskImage',
+                payload,
+                options.timeoutMs || 120000,
+                { signal: options.abortSignal }
+            );
             res = httpRes.result;
         } catch (error) {
             console.error('[AI_ASSISTANT] 云端生图调用失败:', error);
-            if (error.name === 'AbortError' || (options.abortSignal && options.abortSignal.aborted)) {
+            if (options.abortSignal && options.abortSignal.aborted) {
                 throw new Error('生图已取消');
+            }
+            if (error && (error.message === '已取消' || error.name === 'AbortError')) {
+                throw new Error('生图请求超时，请重试');
             }
             throw new Error('生图服务调用失败：' + (error && error.message ? error.message : '未知错误'));
         }

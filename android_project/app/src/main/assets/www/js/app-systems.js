@@ -16,6 +16,42 @@ function initDeviceId() {
     return currentDeviceId;
 }
 
+// [v9.44.1-fix] 屏幕时间结算幂等 / 去重保护（三处写入共用，禁止各自复制条件）
+// 根因：设备ID取自 ANDROID_ID，Android 8+ 按 APK 签名密钥作用域生成；重装/换签名（debug↔release/commercial）
+// 后同一台物理机会拿到新 deviceId。而结算去重只看 (originalDate + currentDeviceId)，新ID会把过去 7 天
+// “已结算日期”再结算一遍 → 同一条屏幕时间记录出现 2~3 份（实测 2026-12-05 同机 359/240/-119 在
+// 4cc5491619bb0611 与 5d350afb3da5a732 两个 ID 下各写一条）。此前写入不带确定性 id，云端 txId 幂等也拦不住。
+// 两条护栏：
+//   1) 写入带确定性 id：screentime_<date>_<deviceId>（重试 / 离线队列重放 / 同会话重复触发均幂等）
+//   2) 内容等价判定：同设备同日，或 同日+同类型+同限额+使用分钟近似（视为同一物理设备换ID后的重复）
+const SCREEN_TIME_DUP_TOLERANCE_MIN = 5;
+function buildScreenTimeRecordId(dateStr, deviceId) {
+    return `screentime_${dateStr}_${deviceId || 'manual'}`;
+}
+// 两条屏幕时间记录是否等价（重复）：同设备同日，或 同日+同类型+同限额+使用分钟近似
+function areScreenTimeRecordsEquivalent(a, b) {
+    if (!a || !b) return false;
+    const sa = a.screenTimeData;
+    const sb = b.screenTimeData;
+    if (!sa || !sb || !sa.originalDate || sa.originalDate !== sb.originalDate) return false;
+    // 1) 同设备同日（重试 / 重放 / 再次结算）
+    if (sa.deviceId && sb.deviceId && sa.deviceId === sb.deviceId) return true;
+    // 2) 跨 deviceId 的“同一物理设备”重复：同日 + 同类型 + 同限额 + 使用分钟近似
+    if (a.type !== b.type) return false;
+    if (Number(sa.limitMinutes) !== Number(sb.limitMinutes)) return false;
+    const ua = Number(sa.usedMinutes);
+    const ub = Number(sb.usedMinutes);
+    if (!Number.isFinite(ua) || !Number.isFinite(ub)) return false;
+    // 极小的使用量（个位数分钟）容易巧合相同，只有精确相等才算重复，避免误判不同设备的真实记录
+    const tol = Math.min(ua, ub) < 10 ? 0 : SCREEN_TIME_DUP_TOLERANCE_MIN;
+    return Math.abs(ua - ub) <= tol;
+}
+function isEquivalentScreenTimeRecordExists(dateStr, deviceId, usedMinutes, limitMinutes, type) {
+    if (!Array.isArray(transactions) || !dateStr) return false;
+    const probe = { type, screenTimeData: { originalDate: dateStr, deviceId, usedMinutes, limitMinutes } };
+    return transactions.some(t => areScreenTimeRecordsEquivalent(t, probe));
+}
+
 function getLatestDeviceSettings(deviceSettingsMap) {
     if (!deviceSettingsMap || typeof deviceSettingsMap !== 'object') return null;
     let latest = null;
@@ -3024,6 +3060,16 @@ function autoSettleScreenTime() {
             const isReward = diff >= 0;
             let absAmount = Math.abs(diffSeconds);
 
+            // [v9.44.1-fix] 幂等/去重：同设备重试，或同一物理设备换 ID 后对同一日的再次结算 → 跳过，避免重复落库
+            const _stType = isReward ? 'earn' : 'spend';
+            const _stNewId = buildScreenTimeRecordId(dateStr, currentDeviceId);
+            if (isEquivalentScreenTimeRecordExists(dateStr, currentDeviceId, usedMinutes, limitMinutes, _stType)
+                || transactions.some(t => t.id === _stNewId)) {
+                console.log(`[ScreenTime] 日期 ${dateStr} 已存在等价记录（重试或设备ID变更后的重复），跳过`);
+                if (!deviceSettledDates.includes(dateStr)) deviceSettledDates.push(dateStr);
+                continue;
+            }
+
             // [v9.34.0] 统一获取倍率：turbo/均衡 均走 getEarnMultiplier
             let balanceAdjust = null;
             if (isReward) {
@@ -3082,6 +3128,7 @@ function autoSettleScreenTime() {
             }
             
             addTransaction({
+                id: _stNewId, // [v9.44.1-fix] 确定性业务ID，云端 txId 幂等
                 type: isReward ? 'earn' : 'spend',
                 taskId: systemTask.id,
                 taskName: systemTask.name,
@@ -4367,6 +4414,10 @@ async function addManualScreenTimeRecord() {
         for (let i = existingIndices.length - 1; i >= 0; i--) {
             const idx = existingIndices[i];
             const t = transactions[idx];
+            // [v9.44.1-fix] 云端同步删除：原逻辑只删本地，云端旧记录会在下次全量同步“复活”，导致重复长期反复出现
+            if (isLoggedIn() && typeof DAL !== 'undefined' && typeof DAL.deleteTransaction === 'function') {
+                try { DAL.deleteTransaction(t.id); } catch (e) { console.warn('[ScreenTime] 手动覆盖云端删除失败:', e); }
+            }
             // 回滚余额
             if (t.type === 'earn') {
                 currentBalance -= t.amount;
@@ -4439,6 +4490,7 @@ async function addManualScreenTimeRecord() {
     }
 
     addTransaction({
+        id: buildScreenTimeRecordId(dateStr, currentDeviceId || 'manual'), // [v9.44.1-fix] 确定性业务ID，云端 txId 幂等
         type: isReward ? 'earn' : 'spend',
         taskId: systemTask.id,
         taskName: systemTask.name,
@@ -4565,7 +4617,7 @@ function cleanupDuplicateScreenTimeRecords() {
         (t.description && t.description.includes('屏幕时间'))
     );
     
-    // 按 originalDate 分组
+    // 按 originalDate 建索引（供旧格式展示使用）
     const recordsByDate = {};
     screenTimeRecords.forEach(record => {
         const dateStr = record.screenTimeData?.originalDate;
@@ -4576,20 +4628,37 @@ function cleanupDuplicateScreenTimeRecords() {
             recordsByDate[dateStr].push(record);
         }
     });
+
+    // [v9.44.1-fix] 去重判定改为“内容等价聚类”：
+    // 只在 同设备同日 或 同日+同类型+同限额+用量近似 时归为重复，
+    // 避免把手机/平板同日不同用量的真实多设备记录误删。
+    const clusters = [];
+    screenTimeRecords.forEach(record => {
+        const dateStr = record.screenTimeData?.originalDate;
+        if (!dateStr) return;
+        let cluster = null;
+        for (const c of clusters) {
+            if (c.dateStr === dateStr && areScreenTimeRecordsEquivalent(c.records[0], record)) {
+                cluster = c;
+                break;
+            }
+        }
+        if (cluster) cluster.records.push(record);
+        else clusters.push({ dateStr, records: [record] });
+    });
     
     // 找出需要删除的记录
     const duplicateDates = []; // 有重复的日期
     const oldFormatDates = []; // 只有旧格式的日期
     const toRemove = [];
     
-    Object.keys(recordsByDate).forEach(dateStr => {
-        const records = recordsByDate[dateStr];
+    clusters.forEach(c => {
+        const records = c.records;
         const newFormat = records.filter(r => r.description && r.description.startsWith('📱'));
         const oldFormat = records.filter(r => r.description && !r.description.startsWith('📱'));
-        
         if (records.length > 1) {
             // 有重复记录
-            duplicateDates.push(dateStr);
+            duplicateDates.push(c.dateStr);
             if (newFormat.length > 0 && oldFormat.length > 0) {
                 // 有新格式，删除所有旧格式
                 toRemove.push(...oldFormat);
@@ -4599,7 +4668,7 @@ function cleanupDuplicateScreenTimeRecords() {
             }
         } else if (records.length === 1 && oldFormat.length === 1) {
             // 只有一条旧格式记录，也标记为待清理（可选）
-            oldFormatDates.push(dateStr);
+            oldFormatDates.push(c.dateStr);
         }
     });
     
@@ -4687,7 +4756,7 @@ function cleanupDuplicateScreenTimeRecords() {
 }
 
 // 执行清理
-function executeCleanupDuplicates() {
+async function executeCleanupDuplicates() {
     let idsToRemove = window._pendingCleanupIds || [];
     let refundAmount = window._pendingRefundAmount || 0;
     
@@ -4709,6 +4778,13 @@ function executeCleanupDuplicates() {
     transactions = transactions.filter(t => !idsToRemove.includes(t.id));
     markTransactionsDirty(); // [v9.28.0-perf]
     const removedCount = beforeCount - transactions.length;
+
+    // [v9.44.1-fix] 云端同步删除：原逻辑只删本地，云端旧记录会在下次全量同步“复活”，导致重复长期反复出现
+    if (isLoggedIn() && typeof DAL !== 'undefined' && typeof DAL.deleteTransaction === 'function') {
+        for (const id of idsToRemove) {
+            try { await DAL.deleteTransaction(id); } catch (e) { console.warn('[ScreenTime] 清理重复云端删除失败:', id, e); }
+        }
+    }
     
     // 调整余额
     currentBalance += refundAmount;
@@ -4938,6 +5014,7 @@ function executeHistoricalSettlement() {
             ? `${systemTask.name} · ${_stDeviceName3}`
             : systemTask.name;
         addTransaction({
+            id: buildScreenTimeRecordId(dateStr, currentDeviceId), // [v9.44.1-fix] 确定性业务ID，云端 txId 幂等
             type: isReward ? 'earn' : 'spend',
             taskId: systemTask.id,
             taskName: systemTask.name,

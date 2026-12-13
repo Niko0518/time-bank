@@ -4,6 +4,39 @@
 >
 > 用户-facing 的精简版本请见 `index.html` 关于页。
 
+## v9.45.0 (2026-12-11) — 新功能「时限」：按时 / 超时判定 · 超时基础五折 · B 方案连带 · 报表与导出 · 应用内闹钟重构
+
+### A. 数据与判定
+1. 任务新增 `deadline: { enabled, time: "HH:mm" }`；仅获得类任务保存，消费类整块隐藏。老任务无该字段 → 默认关闭，行为不变。
+2. 记录新增 `onTime`（Boolean|null）/ `deadlineSnapshot`（`YYYY-MM-DDTHH:mm:00`）/ `paidBase`（秒）/ `paidHabit`（秒）；`__normalizeTxDoc` 对老记录只做读取侧默认（`onTime=null`），不写回云端。
+3. 唯一判定入口 `tbDeadlineEvaluate(task, judgeMs)`（app-2.js）：`judgeMs ≤ 当日时限` 即按时（等于截止时刻算按时）；业务日取判定时刻的本地日期，跨零点先归日再比较。
+4. 判定时刻：计时类 `startAt`（`buildRunTiming` 反推含暂停区间的真实起点）、计次类完成时刻、补录只认用户填写的发生时刻（未填 → `onTime=null`，不判定）。
+
+### B. 计算与连带（B 方案）
+5. 唯一奖励计算入口 `tbDeadlineSettle(task, judgeMs, fullBase, fullAmount)` + 唯一常量 `LATE_BASE_RATIO = 0.5`；超时只对「不含目标加成的基础」向下取整五折，目标加成 0、习惯奖励 0，四个字段一起落库。
+6. `processNormalCompletion` / `processHabitCompletion` / `saveBackdate` 三处入账路径全部改走同一入口；未开时限或按时记录金额与升级前完全一致。
+7. 习惯打卡（`hasHabitValidCompletionOnDate`）、连胜（`rebuildHabitStreak` / `computeHabitStreakFromTransactions`）、习惯奖励（`finishHabitCompletionReward` / `triggerHabitRewardCheck`）、周期额度（`getHabitPeriodInfo` / `isHabitPeriodMet`）只认 `onTime !== false`；超时记录仍保留周期 → 连胜归零。
+8. 每日完成上限不改：所有记录都算，含超时（唯一例外，防止反复刷半额基础）。
+
+### C. 界面与文案
+9. 编辑弹窗「获得时间」之后、「设置提醒」之前新增「限时完成」开关 + 时间槽（复用 `sdp` 数值槽，小时 0–23 / 分钟 0–59，默认 09:00）；关闭时整块收起不留空行；00:00 显示提示但不禁用。视觉为裸字段 + 左侧细竖线表示从属，不复用 `habit-settings` 的描边卡片，也不重复「时限设置」标题。
+10. 开时限时默认建议「提前 30 分钟」提醒，仅在用户未设置提醒时写入，不覆盖已有提醒。
+11. 卡片徽标：常态 `9:00 前`；当天已有超时记录变灰 `已超时`；按时完成后当天不显示（按 `deadlineSnapshot` 日期统计，跨零点正确；整列表一次扫描 + 缓存）。
+12. 完成提示、补录超时确认、修改时限提示均按约定文案逐字实现；`showToast` 增加第二行小字能力。
+
+### D. 报表与导出
+13. 报告 KPI 新增按时率（按时 /（按时+超时））、超时次数、超时损失时长（≈超时记录的 `paidBase`）。
+14. 导出字段字典与 `data-dictionary.md` 登记 `onTime` / `deadlineSnapshot` / `paidBase` / `paidHabit`。
+15. 详情公式展示口径：超时记录不输出任何中文说明，统一渲染为「基础时间 × 外层倍率 ×0.5」；反推基础时间 = `paidBase ÷ 0.5 ÷ 外层倍率`，保证「公式算出来 = 右侧到账金额」，与其它倍率记录的公式视觉一致。
+
+### E. 应用内闹钟（取代系统通知发声）
+16. 新增唯一发声源 `AlarmRingService`（前台服务，`foregroundServiceType=mediaPlayback`）：`MediaPlayer` 单实例循环播放 `assets/alarm/radar.*`，缺失回退 `res/raw/tb_alarm_ring.wav`；重复触发只更新文案不叠音；通知渠道 `tb_alarm_ring_channel_v3` 置为静音，通知只做展示。
+17. 新增全屏响铃页 `AlarmRingActivity`（锁屏可见、点亮屏幕、无标题栏）：只显示「时:分」+ 任务/提醒名称 + 停止/稍后；服务停止后界面自动退出，不留死界面；`onTaskRemoved` / `MainActivity.onDestroy` / `onDestroy` 均会停声，杜绝「退出应用还在响」。
+18. 停止入口统一到 `AlarmRingService.stop/stopAll`：`cancelAlarmWithId`、`cancelTaskAlarm`、新增桥方法 `stopAlarmRing(int)` 全部经此；旧高优闹钟渠道 `tb_max_alarm_channel(_v2)` 在建渠道时顺手删除，避免残留渠道继续响。
+19. 睡眠闹钟三选一（不启用 / 应用内 / 系统）互斥：切换时 `__cancelInAppSleepAlarms` 清应用内待触发闹钟与正在响的铃声，`__dismissSystemAlarmsQuiet` 只在确实排过系统闹钟（localStorage `tb_sleep_system_alarm` 有记录）时才发 `ACTION_DISMISS_ALARM`，避免切换选项就跳系统时钟。
+20. 系统闹钟去重与静默：`setSystemAlarm*` 前先按固定标签 `DISMISS` 旧闹钟；所有 `ACTION_DISMISS_ALARM` 补 `EXTRA_SKIP_UI`，不再拉起系统时钟页面；新增桥方法 `dismissAllSystemAlarms()` 做互斥清理。
+21. `MainActivity.onBackPressed` 改为先问前端 `window.__tbBackInterceptor()`（app-sleep.js 提供），数字网格/展开滚轮打开时由 JS 消费返回键，其它情况走原 WebView 回退。
+
 ## v9.44.0 (2026-11-30) — 任务模型收敛为四型 · 「达标」降为计时获得的目标开关 · 一次性数据迁移
 
 ### A. 类型模型与术语

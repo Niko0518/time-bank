@@ -7,7 +7,8 @@
  * 环境变量（在 CloudBase 控制台配置）：
  *   AI_PROVIDER          - 默认: cloudbase (可选: minimax, deepseek, kimi, gemini, openai)
  *   CLOUDBASE_AI_API_KEY - CloudBase AI 服务端 API Key（文本模型通道必配；v9.37.0 起已移除内置硬编码 Key）
- *   TB_IMAGE_ENV_ID      - 生图资源包所在环境 ID（默认 ai-inspire-plan-d4fdmr8p7a0baca4；小程序成长计划生图额度）
+ *   TB_IMAGE_BRIDGE_URL    - ai-inspire-plan 生图桥 HTTP 地址
+ *   TB_IMAGE_BRIDGE_SECRET - 生图桥共享密钥（仅放环境变量）
  *   TB_CLIENT_KEY        - 客户端共享密钥（配置后启用入口校验，防公开 HTTP 触发被滥用）
  *   MINIMAX_API_KEY      - MiniMax (MiniMax) API 密钥
  *   DEEPSEEK_API_KEY     - DeepSeek API 密钥
@@ -276,26 +277,74 @@ const AI_CONFIG = {
 };
 
 // ============================================================
-// [v9.44.x] 任务卡片背景图生成：Hy-Image-3.5-preview（小程序成长计划生图资源包）
-// 背景：旧模型 HY-Image-3.0-Plus-4090-Tob-v1.0、HY-Image-v3.0-I2I-ToB-v1.0.1 已于 2026-12-01 下线。
-// 新模型使用 cloudbase provider + Chat/Messages 协议；生图资源包仅允许
-// 小程序基础库 / 小程序云函数（云托管）/ 云开发控制台三类来源调用，
-// 因此继续收编在云函数内执行（Web 前端不直连），并显式指定资源包所在环境。
+// [v9.44.1] 任务卡片背景图生成：转发到 ai-inspire-plan 的生图桥（A2）
+// 背景：成长计划资源包只允许 plan 环境内的小程序/云开发 SDK 调用，
+// cloud1 直连网关会返回 AI_CHANNEL_NOT_ALLOWED，因此改为：
+// cloud1 timebankAI -> plan 环境 HTTP 生图桥 generateTaskImage（共享密钥）。
 // 大数据量经 HTTP 网关有体积/耗时限制（见 ASR 的 413 教训），因此在云函数内直接上传云存储，
 // 只回传 downloadUrl，避免 base64 在网关往返。
 // ============================================================
-const IMAGE_MODEL = 'hy-image-v3.5-preview';
-// 资源包所在环境（微信云开发 ai-inspire-plan）；可用环境变量覆盖，便于换环境/本地调试
-const IMAGE_ENV_ID = process.env.TB_IMAGE_ENV_ID || 'ai-inspire-plan-d4fdmr8p7a0baca4';
+const IMAGE_BRIDGE_URL = (process.env.TB_IMAGE_BRIDGE_URL || '').trim();
+const IMAGE_BRIDGE_SECRET = (process.env.TB_IMAGE_BRIDGE_SECRET || '').trim();
 
-let imageApp = null;
-function getImageApp() {
-  if (!imageApp) {
-    // 生图耗时通常 10~30 秒，node-sdk 默认请求超时仅 15 秒，必须显式放宽；
-    // 110 秒与前端 callViaHTTP 的生图超时保持一致。
-    imageApp = cloud.init({ env: IMAGE_ENV_ID, timeout: 110000 });
+async function callImageBridge(imagePrompt, taskName) {
+  if (!IMAGE_BRIDGE_URL || !IMAGE_BRIDGE_SECRET) {
+    return { code: 503, message: '生图服务未配置：缺少 TB_IMAGE_BRIDGE_URL 或 TB_IMAGE_BRIDGE_SECRET' };
   }
-  return imageApp;
+
+  let resp = null;
+  try {
+    resp = await axios.post(IMAGE_BRIDGE_URL, {
+      prompt: imagePrompt,
+      taskName: taskName || ''
+    }, {
+      headers: {
+        'Content-Type': 'application/json',
+        'x-tb-image-secret': IMAGE_BRIDGE_SECRET
+      },
+      timeout: 110000,
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
+      validateStatus: () => true
+    });
+  } catch (e) {
+    const isTimeout = e && (e.code === 'ECONNABORTED' || String(e.message || '').includes('timeout'));
+    console.error(`[timebankAI] 生图桥请求失败: ${(e && e.message) || '未知错误'}`);
+    return {
+      code: isTimeout ? 504 : 502,
+      message: isTimeout ? '生图服务响应超时，请稍后重试' : `生图桥请求失败：${(e && e.message) || '未知错误'}`
+    };
+  }
+
+  const body = (resp && resp.data) || {};
+  if (resp.status === 200 && body.code === 0 && body.imageUrl) {
+    return { code: 0, imageUrl: body.imageUrl, width: body.width, height: body.height };
+  }
+
+  console.error(`[timebankAI] 生图桥返回异常: status=${resp.status}, code=${body.code || ''}, message=${body.message || ''}`);
+  if (resp.status === 429 || body.code === 429) {
+    return { code: 429, message: body.message || '成长计划生图额度已用尽' };
+  }
+  if (resp.status === 401 || resp.status === 403) {
+    return { code: 403, message: '生图桥鉴权失败，请检查 TB_IMAGE_BRIDGE_SECRET' };
+  }
+  return { code: body.code || 502, message: body.message || `生图桥返回 HTTP ${resp.status}` };
+}
+
+// [v9.44.1] 画风预设：前端传 style，这里转成提示词
+const IMAGE_STYLE_PRESETS = {
+  watercolor: '抽象水彩 / 印象派艺术风格，水彩晕染与柔和笔触',
+  minimal: '极简现代风，大面积柔和渐变与干净留白，几何构成',
+  ink: '中国水墨与留白意境，淡墨层次，宣纸质感',
+  film: '胶片摄影质感，细腻颗粒与暖色暗角，背景虚焦',
+  sketch: '手绘插画风格，彩铅或水粉笔触，温暖治愈',
+  cyber: '赛博霓虹风格，冷色霓虹光晕与深色背景，未来感'
+};
+const DEFAULT_IMAGE_STYLE = 'watercolor';
+
+function normalizeImageStyle(style) {
+  const key = String(style || '').trim();
+  return IMAGE_STYLE_PRESETS[key] ? key : DEFAULT_IMAGE_STYLE;
 }
 
 async function handleGenerateTaskImage(uid, data) {
@@ -314,58 +363,27 @@ async function handleGenerateTaskImage(uid, data) {
     subject = `任务「${name}」${category ? `，分类：${category}` : ''}${note ? `，备注：${note}` : ''}`;
   }
 
+  const styleKey = normalizeImageStyle(data && data.style);
+  const styleDesc = IMAGE_STYLE_PRESETS[styleKey];
+
   const imagePrompt = `${subject}
 
+【画风】
+- ${styleDesc}
+
 【风格与构图要求】
-- 抽象水彩/印象派艺术风格
 - 主体居中或符合黄金分割，主体偏虚避免抢眼
-- 色调温暖柔和，适合作为 UI 卡片背景
+- 明度适合作为 UI 卡片背景：整体明度 35%-75%，避免大面积纯白、过曝或纯黑
+- 主体与背景保持适度对比，缩略图状态也能辨认
 - 无任何文字、无人物特写、无可识别人物
 - 背景简洁干净，边缘不要有过多细节`;
 
-  console.log(`[timebankAI] 生成任务背景图 - 用户: ${uid.substring(0, 8)}..., 任务: ${name}, prompt长度: ${imagePrompt.length}`);
+  console.log(`[timebankAI] 生成任务背景图 - 用户: ${uid.substring(0, 8)}..., 任务: ${name}, 画风: ${styleKey}, prompt长度: ${imagePrompt.length}`);
 
-  // 生图（[v9.44.x] 旧模型下线，改用 Hy-Image-3.5-preview）
-  // 旧实现直连 /v1/ai/hunyuan-image/images/generations（HY-Image-3.0），该模型已废弃；
-  // 新模型必须走 cloudbase provider 的 Chat/Messages 协议，且只能由云函数/云托管等
-  // 受支持的来源调用（Web 浏览器不支持直连），故改为 Node SDK 调用。
-  let genRes = null;
-  try {
-    const imageModel = getImageApp().ai().createImageModel('cloudbase');
-    genRes = await imageModel.generateImage({
-      model: IMAGE_MODEL,
-      size: '1024x1024',
-      messages: [
-        { role: 'user', content: [{ type: 'text', text: imagePrompt }] }
-      ]
-    });
-  } catch (e) {
-    const status = (e && (e.status || e.statusCode)) || 0;
-    const code = (e && (e.code || e.errCode)) || ('HTTP_' + status);
-    console.error(`[timebankAI] 生图失败 - status=${status}, code=${code}, message=${(e && e.message) || ''}`);
-    if (code === 'EXCEED_TOKEN_QUOTA_LIMIT' || status === 429) {
-      return { code: 429, message: 'AI 生图额度已用尽：请到微信云开发控制台确认「小程序成长计划」生图额度，或购买资源包' };
-    }
-    if (code === 'AI_MODEL_NOT_SUPPORTED' || code === 'MODEL_NOT_ENABLED') {
-      return { code: 403, message: '当前环境未开通 hy-image-v3.5-preview：请到云开发控制台 AI+ 开通该生图模型' };
-    }
-    return { code: 502, message: `生图失败（${code}）：` + ((e && e.message) || '未知错误') };
-  }
-
-  if (genRes && genRes.error) {
-    const err = genRes.error || {};
-    console.error(`[timebankAI] 生图接口返回错误: ${JSON.stringify(err).slice(0, 300)}`);
-    return { code: 502, message: `生图失败（${err.code || 'UNKNOWN'}）：${err.message || '未知错误'}` };
-  }
-
-  // 新模型返回 { choices: [{ delta: { image: { url, width, height } } }] }，URL 仅 12 小时有效
-  const firstChoice = genRes && Array.isArray(genRes.choices) ? genRes.choices[0] : null;
-  const image = firstChoice && firstChoice.delta && firstChoice.delta.image;
-  const url = image && image.url;
-  if (!url) {
-    console.error('[timebankAI] 生图接口未返回图片地址:', JSON.stringify(genRes).substring(0, 500));
-    return { code: 500, message: '生图服务未返回图片地址' };
-  }
+  // 生图：转发到 ai-inspire-plan 环境的生图桥（A2）
+  const imageRes = await callImageBridge(imagePrompt, name);
+  if (imageRes.code !== 0) return imageRes;
+  const url = imageRes.imageUrl;
   const imgResp = await axios.get(url, { responseType: 'arraybuffer', timeout: 60000 });
   const mimeType = (imgResp.headers && imgResp.headers['content-type']) || 'image/jpeg';
   const extMime = mimeType.toLowerCase();
@@ -462,7 +480,7 @@ exports.main = async (event, context) => {
         return await handleASR(uid, data);
 
       case 'generateTaskImage':
-        // [v9.44.x] 任务卡片背景图生成：Hy-Image-3.5-preview（小程序成长计划生图资源包）
+        // [v9.44.1] 任务卡片背景图生成：Hy-Image-3.5-preview（小程序成长计划生图资源包）
         return await handleGenerateTaskImage(uid, data);
 
       case 'generateReport':

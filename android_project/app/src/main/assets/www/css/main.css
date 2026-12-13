@@ -2197,6 +2197,21 @@
             color: #ffd54a;
             text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6), 0 0 2px rgba(0, 0, 0, 0.4);
         }
+        /* [v9.45.1] 迷你卡超时态：不显示文字标签，仅标题变浅灰；权重高于 habit-met，超时优先 */
+        .task-card-mini .task-name.deadline-late {
+            color: #767676;
+        }
+        [data-theme="dark"] .task-card-mini .task-name.deadline-late {
+            color: #a6a6a6;
+        }
+        .task-card-mini.glass .task-name.deadline-late {
+            color: #6b6b6b;
+            text-shadow: 0 1px 2px rgba(255, 255, 255, 0.55);
+        }
+        [data-theme="dark"] .task-card-mini.glass .task-name.deadline-late {
+            color: #b3b3b3;
+            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+        }
         .task-card-mini .mini-actions-inline {
             flex-shrink: 0;
             display: flex;
@@ -2718,11 +2733,24 @@
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+            display: flex;
+            align-items: center;
+            justify-content: center;
         }
         .task-bg-action-primary {
             height: 34px;
             font-weight: 600;
             font-variant-numeric: tabular-nums;
+        }
+        .task-bg-action-danger {
+            background: transparent;
+            border: 1px solid rgba(229, 72, 77, 0.35);
+            color: #e5484d;
+            font-weight: 500;
+        }
+        .task-bg-action-danger:disabled {
+            border-color: var(--border-color);
+            color: var(--text-color-light);
         }
         .task-bg-action.is-cancel {
             background: #e5484d;
@@ -2862,6 +2890,23 @@
         @media (min-width: 480px) {
             .task-name { max-width: none; }
         }
+        /* [v9.45.0] 时限徽标：常态「9:00 前」；超时不再显示任何文字标签 */
+        .task-deadline-badge {
+            flex-shrink: 0;
+            font-size: 0.62rem;
+            line-height: 1;
+            padding: 3px 6px;
+            border-radius: 8px;
+            background: rgba(33, 150, 243, 0.12);
+            color: var(--color-primary, #2196F3);
+            border: 1px solid rgba(33, 150, 243, 0.28);
+            white-space: nowrap;
+            font-weight: 500;
+        }
+        .task-card-mini .task-deadline-badge { font-size: 0.58rem; padding: 2px 5px; margin: 0 4px; }
+        body.glass-mode .task-deadline-badge { background: rgba(255, 255, 255, 0.16); color: #fff; border-color: rgba(255, 255, 255, 0.28); }
+        /* [v9.45.0] 完成提示第二行小字 */
+        #toastNotification .toast-sub { font-size: 0.7rem; opacity: 0.72; margin-top: 4px; font-weight: 400; }
         /* [v7.25.6] 任务备注图标 */
         .task-note-icon {
             font-size: 0.7rem;
@@ -5526,6 +5571,17 @@
         .habit-settings { border: 2px solid var(--color-primary); border-radius: 8px; padding: var(--space-lg); margin-top: var(--space-md); margin-bottom: var(--space-xl); background-color: rgba(var(--color-primary-rgb), 0.05); }
         [data-theme="dark"] .habit-settings { background-color: rgba(var(--color-primary-rgb), 0.1); }
         .habit-settings-title { font-size: 1rem; font-weight: 600; color: var(--color-primary); margin-bottom: var(--space-xl); }
+        /* [v9.45.0] 时限设置：裸字段 + 左侧细竖线表示从属，不再使用 habit-settings 的描边卡片 */
+        .deadline-settings {
+            margin: 4px 0 var(--space-lg) 6px;
+            padding: 0 0 0 12px;
+            border-left: 2px solid rgba(var(--color-primary-rgb), 0.16);
+            border-radius: 0;
+            background: none;
+        }
+        [data-theme="dark"] .deadline-settings { border-left-color: rgba(255, 255, 255, 0.14); }
+        body.glass-mode .deadline-settings { border-left-color: rgba(255, 255, 255, 0.18); }
+        .deadline-settings .form-group { margin-bottom: 0; }
         /* [v3.18.0] Increased grid columns to accommodate new input fields */
         .habit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px var(--space-lg); margin-bottom: 24px; }
         /* [v4.8.3] 移除网格内表单项的默认下边距，防止间距叠加 */
@@ -6288,7 +6344,7 @@
             width: 100%;
             min-width: 0;
         }
-        /* [sdp-bracket] 数值槽的尺寸/竖线统一由全局 token 定义（见文件末尾「数值槽 token」段），
+        /* [sdp-bracket] 数值槽的尺寸/槽边统一由全局 token 定义（见文件末尾「数值槽 token」段），
            此处不再重复声明，避免同一控件在不同弹窗宽窄不一。 */
         .sleep-alarm-sep {
             flex: 0 0 auto;
@@ -6324,6 +6380,45 @@
             color: #F44336;
             border-color: rgba(244, 67, 54, 0.4);
             background: rgba(244, 67, 54, 0.1);
+        }
+        /* [v9.45.0] 闹钟模式三选一（互斥）：不启用 / 应用内 / 系统 */
+        /* [sleep-two-row] 独立成行，宽度 / 边距 / 圆角 / 分段样式与「本次睡眠模式」滑块对齐 */
+        .sleep-alarm-mode-seg {
+            display: flex;
+            align-items: stretch;
+            width: 100%;
+            margin: 8px 0 0;
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            overflow: hidden;
+            flex: 0 0 auto;
+        }
+        .sleep-alarm-seg-btn {
+            flex: 1;
+            border: none;
+            border-right: 1px solid var(--border-color);
+            background: transparent;
+            color: var(--text-color);
+            font-size: 1rem;
+            font-weight: 500;
+            padding: 8px 0;
+            cursor: pointer;
+            white-space: nowrap;
+            text-align: center;
+        }
+        .sleep-alarm-seg-btn:last-child {
+            border-right: none;
+        }
+        .sleep-alarm-seg-btn.active {
+            background: var(--color-primary);
+            color: #fff;
+        }
+        body.glass-mode .sleep-alarm-seg-btn.active {
+            color: #0b1220;
+        }
+        .sleep-alarm-seg-btn.is-disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
         }
 
         /* 补录弹窗：任务摘要 → 日期 → 时段 → 操作。仅重排视觉结构，滚轮规格沿用原实现。 */
@@ -6529,7 +6624,7 @@
             margin-top: 4px;
             text-align: center;
         }
-        /* 发生时刻滚轮与同卡其它数字列等高等重：字号 1.18rem、竖线区一致 */
+        /* 发生时刻滚轮与同卡其它数字列等高等重：字号 1.18rem、槽边区一致 */
         #backdateModal .bd-occurred .dtw-time { justify-content: center; }
         #backdateModal .bd-occurred .dtw-field { gap: 0; }
         .bd-count-row {
@@ -6568,7 +6663,7 @@
         }
 
         /* 数字槽（.sdp-box / .sdp-num）在补录、手动睡眠、精确导入等弹窗里统一走全局 token，
-           场景级尺寸/竖线覆盖已移除。 */
+           场景级尺寸/槽边覆盖已移除。 */
 
         body.glass-mode #backdateModal .bd-task-summary,
         body.glass-mode #backdateModal .bd-card {
@@ -6616,7 +6711,7 @@
         /* [v9.44.1] 睡眠卡片「补录 / 导入实际睡眠」：日期组与时刻组共用一块圆角浅底卡片。
            卡片即「数值槽容器」：内边距 4×、组距 3×、行距 4×；放不下时整组换行（不逐字断行），
            任何宽度都不横向溢出卡片——这是导入弹窗槽边越出卡片背景的根因修复。
-           竖线规格见文件末尾「数值槽 token」段。 */
+           槽边规格见文件末尾「数值槽 token」段。 */
         .sleep-wheel-block { margin-top: 0; }
         #manualSleepModal .bd-date-grid,
         #preciseImportModal .bd-date-grid,
@@ -6678,7 +6773,7 @@
 
         /* [v9.44.1] 睡眠补录 / 导入实际睡眠 / 补录任务：数值槽直接落在弹窗底色上（去掉浅色卡片层），
            日期与时刻强制同一行；空间靠收缩「槽 ↔ 单位 / 组 ↔ 组」外边距获得，
-           槽内留白 --sdp-pad 与槽宽保持不变，数字与竖线之间仍有呼吸。 */
+           槽内留白 --sdp-pad 与槽宽保持不变，数字与槽边之间仍有呼吸。 */
         #preciseImportModal,
         #manualSleepModal,
         #backdateModal {
@@ -6712,7 +6807,7 @@
             border-color: transparent;
         }
 
-        /* [v9.44.3] 撤回「语义组一对」：每个数字保留自己左右两根竖线。
+        /* [v9.44.3] 撤回「语义组一对」：每个数字保留自己左右两根槽边。
            相邻数字之间由单位/冒号/组距自然拉开，前一个的右线与后一个的左线同时存在。 */
 
         /* [v9.44.2] 补录任务：所有字段统一「标签在上 + 取值左对齐到标签左边缘」，裸字段、无卡片底 */
@@ -10108,8 +10203,9 @@ body.glass-mode .export-range-grid button.active {
 
 /* ============================================================
    [sleep-duration-wheel] 数值槽：全站唯一的一套 token
+   · 数值槽 = 左右两条槽边（竖线）+ 中间数字；槽边固定主题蓝，不随主题变灰/白
    · 以两位数字为最宽用例定尺寸：字号 1.05rem（16.8px）时等宽数字约 9.4px/位，
-     两位约 18.8px；槽宽 35px、左右内边距 7px，数字两侧各留约 8px，竖线不再贴字
+     两位约 18.8px；槽宽 35px、左右内边距 7px，数字两侧各留约 8px，槽边不再贴字
    · 四位年份单列一档：槽宽 56px，按 4 位数字另算
    · 只有窄屏媒体查询做等比缩放，任何弹窗/场景都不再单独覆盖
    ============================================================ */
@@ -10133,16 +10229,17 @@ body.glass-mode .export-range-grid button.active {
     --sdp-slot-w: calc(var(--sdp-slot-num-w) + 2 * var(--sdp-pad));
     --sdp-slot-w-year: calc(var(--sdp-slot-num-w-year) + 2 * var(--sdp-pad));
 
-    --sdp-bar-h: 12px;                            /* 闭合态固定 12px，不随槽高缩放 */
-    --sdp-bar-w: 1.6px;
+    --sdp-bar-h: 12px;                            /* 槽边高度：闭合态固定 12px，不随槽高缩放 */
+    --sdp-bar-w: 1.6px;                           /* 槽边粗细：左右两条竖线各 1.6px */
     --sdp-bar-op: .55;                            /* 闭合态：短实线 + 安静 */
-    --sdp-bar: var(--sdp-num-color);               /* 与数字同色系，靠 opacity 压淡 */
+    --sdp-bar: #2196f3;                           /* 槽边固定主题蓝，不随文字色变灰/白 */
     --sdp-num-color: var(--text-color);           /* 数字 = 主体 */
     --sdp-unit-color: var(--text-color-light);    /* 单位 = 辅助 */
 }
-[data-theme="dark"] { --sdp-bar: var(--sdp-num-color); --sdp-bar-op: .6; }
-body.dark-mode { --sdp-bar: var(--sdp-num-color); --sdp-bar-op: .6; }
-body.glass-mode { --sdp-bar: var(--sdp-num-color); }
+/* 夜间 / 通透模式：槽边保持蓝色（通透用亮一档的蓝，避免变白） */
+[data-theme="dark"] { --sdp-bar: #64b5f6; --sdp-bar-op: .6; }
+body.dark-mode { --sdp-bar: #64b5f6; --sdp-bar-op: .6; }
+body.glass-mode { --sdp-bar: #64b5f6; }
 
 .sdp-box {
     position: relative;
@@ -10176,7 +10273,7 @@ body.glass-mode { --sdp-bar: var(--sdp-num-color); }
 }
 .sdp-box::before { left: 0; }
 .sdp-box::after  { right: 0; }
-/* 展开 / 聚焦 / 按下：竖线变高、变实、变粗，并向外张开；松开或关闭后回到闭合态 */
+/* 展开 / 聚焦 / 按下：槽边变高、变实、变粗，并向外张开；松开或关闭后回到闭合态 */
 .sdp-box.open::before,
 .sdp-box.open::after,
 .sdp-box:focus-within::before,
@@ -10227,6 +10324,7 @@ body.glass-mode { --sdp-bar: var(--sdp-num-color); }
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
+    -webkit-touch-callout: none;
     transition: color .16s, opacity .14s cubic-bezier(.4,0,.2,1), transform .14s cubic-bezier(.4,0,.2,1);
 }
 /* 四位年份：单独一档宽度，不跟着两位数字挤 */
@@ -10312,8 +10410,9 @@ body.glass-mode .sdp-layer .sdp-slot.sel { color: #fff; }
 .sdp-edge.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* ============================================================
-   [v9.44.1] 点按选择：数字网格就地弹层（anchored popover）
-   · 只用于「点击」路径（任务表单 / 补录弹窗）；长按仍是原地数字滚轮
+   [v9.44.1] 数字菜单：点按数字就地弹层（anchored popover）
+   · 数字选择器两种模式：长按 = 数字滚轮，点按 = 数字菜单
+   · 只用于「数字菜单」路径（任务表单 / 补录弹窗）；长按仍是「数字滚轮」
    · 透明全屏层只负责「点外部取消」；气泡本体 93% 白 + 圆角 + 指向数字的尾巴
    · 默认向下展开，下方空间不足时向上展开，尾巴朝向随方向自动切换
    ============================================================ */
@@ -10464,7 +10563,7 @@ body.glass-mode .sdp-grid-panel {
 /* ============================================================
    [dt-wheel] 通用「日期 / 时刻」数字滚轮
    替换全项目原生 <input type="date|time|datetime-local">
-   视觉规格沿用补录弹窗（竖线 + 数字），仅按宿主场景调整尺寸
+   视觉规格沿用补录弹窗（槽边 + 数字），仅按宿主场景调整尺寸
    ============================================================ */
 .dtw-wheel {
     display: flex;

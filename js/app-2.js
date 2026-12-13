@@ -9,6 +9,249 @@ function computeHabitBaseRewardFromStreak(task) {
     return 0;
 }
 
+// ==================== [v9.45.0] 「时限」唯一判定与奖励计算入口 ====================
+// 功能名「时限」；编辑开关「限时完成」；状态词「按时 / 超时」。
+// 数据：任务 deadline { enabled, time:"HH:mm" }；记录 onTime(boolean|null) / deadlineSnapshot / paidBase / paidHabit。
+// 口径：judgeTime ≤ 当日时限 即按时（等于截止时刻算按时）；跨零点先归入所属业务日再比较；
+//       计时类用开始时刻、计次类用完成时刻、补录用用户填写的发生时刻（不是补录当下）。
+// 本块只放纯逻辑（无 DOM），便于独立用例直接验证；界面/文案辅助函数在本块之后。
+// ==================== TB_DEADLINE_PURE_BEGIN ====================
+const LATE_BASE_RATIO = 0.5; // 全项目唯一「超时基础折扣」常量
+
+function tbDeadlineConfig(task) {
+    const d = task && task.deadline;
+    if (!d || d.enabled !== true) return null;
+    const t = (typeof d.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(d.time)) ? d.time : '09:00';
+    return { time: t };
+}
+// 显示用时限：9:00（小时不补零，分钟两位）
+function tbDeadlineTimeLabel(timeStr) {
+    const t = (typeof timeStr === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(timeStr)) ? timeStr : '09:00';
+    const parts = t.split(':');
+    return parseInt(parts[0], 10) + ':' + parts[1];
+}
+// 业务日 + 时限 → 当日截止毫秒（设备本地时区，秒=00）
+function tbDeadlineSnapshotMs(businessDateStr, timeStr) {
+    if (!businessDateStr || !timeStr) return NaN;
+    const dp = String(businessDateStr).split('-').map(Number);
+    const tp = String(timeStr).split(':').map(Number);
+    if (dp.length !== 3 || tp.length !== 2 || dp.some(isNaN) || tp.some(isNaN)) return NaN;
+    return new Date(dp[0], dp[1] - 1, dp[2], tp[0], tp[1], 0, 0).getTime();
+}
+function tbDeadlineSnapshotText(businessDateStr, timeStr) {
+    return businessDateStr + 'T' + timeStr + ':00';
+}
+// 判定：返回 { enabled, onTime(true/false/null), deadlineSnapshot, judgeMs, businessDate, deadlineTime }
+// judgeMs 缺失/非法 → onTime=null（不计统计分母、不显示徽标、不影响发放）
+// businessDateStr 可选：记录「所属业务日」。跨零点计时任务先归入业务日（结束日），再与该日时限比较；
+// 不传则回退到 judgeMs 的本地日期（计次完成 / 补录 / 未填时刻场景）。
+function tbDeadlineEvaluate(task, judgeMs, businessDateStr) {
+    const cfg = tbDeadlineConfig(task);
+    const hasJudge = (typeof judgeMs === 'number' && Number.isFinite(judgeMs) && judgeMs > 0);
+    if (!cfg) {
+        return { enabled: false, onTime: null, deadlineSnapshot: null, judgeMs: hasJudge ? judgeMs : null, businessDate: null, deadlineTime: null };
+    }
+    if (!hasJudge) {
+        return { enabled: true, onTime: null, deadlineSnapshot: null, judgeMs: null, businessDate: null, deadlineTime: cfg.time };
+    }
+    const judgeDate = new Date(judgeMs);
+    const hasBiz = (typeof businessDateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(businessDateStr));
+    const businessDate = hasBiz ? businessDateStr : getLocalDateString(judgeDate);
+    const snapMs = tbDeadlineSnapshotMs(businessDate, cfg.time);
+    const onTime = Number.isFinite(snapMs) ? (judgeMs <= snapMs) : null;
+    return { enabled: true, onTime, deadlineSnapshot: tbDeadlineSnapshotText(businessDate, cfg.time), judgeMs, businessDate, deadlineTime: cfg.time };
+}
+// 奖励结算（唯一入口）：
+//   fullAmount = 全额基础（已含任务倍率与均衡/Turbo 倍率，含目标加成）
+//   fullBase   = 其中「基础」部分（不含目标加成），超时只对这部分打五折
+// 返回 { ...evaluation, late, amount, paidBase, paidHabit }
+// 未开时限 / 按时 → amount = fullAmount（与升级前完全一致）
+function tbDeadlineSettle(task, judgeMs, fullBase, fullAmount, businessDateStr) {
+    const ev = tbDeadlineEvaluate(task, judgeMs, businessDateStr);
+    const safeBase = Math.max(0, Math.round(Number(fullBase) || 0));
+    const safeFull = Math.max(0, Math.round(Number(fullAmount) || 0));
+    if (ev.onTime === false) {
+        const paidBase = Math.max(0, Math.floor(safeBase * LATE_BASE_RATIO));
+        return Object.assign({}, ev, { late: true, amount: paidBase, paidBase, paidHabit: 0 });
+    }
+    return Object.assign({}, ev, { late: false, amount: safeFull, paidBase: safeBase, paidHabit: 0 });
+}
+// 把判定与实发金额写入记录（四个字段一起落库）
+function tbDeadlineStampTransaction(tx, settled) {
+    if (!tx || !settled) return tx;
+    tx.onTime = (settled.onTime === true || settled.onTime === false) ? settled.onTime : null;
+    tx.deadlineSnapshot = settled.deadlineSnapshot || null;
+    tx.paidBase = Math.max(0, Math.round(Number(settled.paidBase) || 0));
+    tx.paidHabit = Math.max(0, Math.round(Number(settled.paidHabit) || 0));
+    return tx;
+}
+// ==================== TB_DEADLINE_PURE_END ====================
+
+// ---------------- [v9.45.0] 时限 · 界面/文案辅助（非纯逻辑） ----------------
+// 编辑弹窗取值：隐藏 input #deadlineTime 仍是唯一数据源，格式 "HH:mm"
+function tbDeadlineReadFormTime() {
+    const el = document.getElementById('deadlineTime');
+    const v = el ? String(el.value || '') : '';
+    return /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : '09:00';
+}
+function tbDeadlineWriteFormTime(timeStr) {
+    const t = /^([01]\d|2[0-3]):[0-5]\d$/.test(timeStr) ? timeStr : '09:00';
+    const el = document.getElementById('deadlineTime');
+    if (el) el.value = t;
+    tbDeadlinePaintFormTime();
+}
+function tbDeadlinePaintFormTime() {
+    const t = tbDeadlineReadFormTime();
+    const parts = t.split(':');
+    document.querySelectorAll('.sdp-field[data-sdp-scene="taskDeadline"] .sdp-num[data-sdp-unit="h"]').forEach((el) => {
+        if (el.textContent !== parts[0]) el.textContent = parts[0];
+    });
+    document.querySelectorAll('.sdp-field[data-sdp-scene="taskDeadline"] .sdp-num[data-sdp-unit="m"]').forEach((el) => {
+        if (el.textContent !== parts[1]) el.textContent = parts[1];
+    });
+}
+// 说明文案（按任务类型二选一，逐字使用）
+function tbDeadlineRefreshHint() {
+    const hint = document.getElementById('deadlineHint');
+    const zero = document.getElementById('deadlineZeroHint');
+    if (!hint) return;
+    const type = document.getElementById('taskType')?.value || '';
+    const label = tbDeadlineTimeLabel(tbDeadlineReadFormTime());
+    const isTimer = type === 'continuous';
+    hint.textContent = isTimer
+        ? `${label} 前开始才算按时`
+        : `${label} 前完成才算按时`;
+    if (zero) zero.classList.toggle('hidden', tbDeadlineReadFormTime() !== '00:00');
+}
+// 任务是否已有超时记录（用于编辑弹窗「修改时限只影响之后的记录」提示）
+function tbDeadlineTaskHasLateRecord(taskId) {
+    if (!taskId || typeof transactions === 'undefined' || !transactions) return false;
+    return transactions.some(t => t && t.taskId === taskId && !t.undone && t.onTime === false);
+}
+// 开关：关闭时时间槽与说明一起消失，不留空行
+function toggleDeadlineSettings(forceState) {
+    const toggle = document.getElementById('isDeadlineToggle');
+    const isEnabled = typeof forceState === 'boolean' ? forceState : !!toggle?.checked;
+    if (toggle) toggle.checked = isEnabled;
+    const group = document.getElementById('deadlineSettingsGroup');
+    if (group) group.classList.toggle('hidden', !isEnabled);
+    const editHint = document.getElementById('deadlineEditHint');
+    if (editHint) {
+        const showEditHint = isEnabled && currentEditingTask && tbDeadlineTaskHasLateRecord(currentEditingTask.id);
+        editHint.classList.toggle('hidden', !showEditHint);
+    }
+    if (!isEnabled) return;
+    tbDeadlinePaintFormTime();
+    tbDeadlineRefreshHint();
+    // 开时限时默认建议「提前 30 分钟」提醒，但不覆盖用户已设置的提醒
+    if (typeof forceState !== 'boolean') tbDeadlineSuggestReminder();
+}
+// 按任务类型显示/隐藏整块（消费类任务整块隐藏）
+function tbDeadlineRefreshForType() {
+    const type = document.getElementById('taskType')?.value || '';
+    const group = document.getElementById('taskDeadlineGroup');
+    const canUse = (type === 'reward' || type === 'continuous');
+    if (group) group.classList.toggle('hidden', !canUse);
+    if (!canUse) {
+        const toggle = document.getElementById('isDeadlineToggle');
+        if (toggle) toggle.checked = false;
+        const settings = document.getElementById('deadlineSettingsGroup');
+        if (settings) settings.classList.add('hidden');
+        return;
+    }
+    tbDeadlineRefreshHint();
+}
+// 提前 30 分钟提醒建议：仅在用户当前没有设置提醒时写入，绝不覆盖已有提醒
+function tbDeadlineSuggestReminder() {
+    const reminderToggle = document.getElementById('isReminderToggle');
+    if (!reminderToggle || reminderToggle.checked) return;
+    if (currentEditingTask && currentEditingTask.reminderDetails && currentEditingTask.reminderDetails.status === 'pending') return;
+    const parts = tbDeadlineReadFormTime().split(':').map(Number);
+    const d = new Date();
+    d.setHours(parts[0], parts[1], 0, 0);
+    d.setMinutes(d.getMinutes() - 30);
+    if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
+    const pad = (n) => (n < 10 ? '0' + n : String(n));
+    const value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    if (typeof switchReminderMode === 'function') switchReminderMode('absolute');
+    const dt = document.getElementById('reminderDateTime');
+    if (dt) dt.value = value;
+    reminderToggle.checked = true;
+    if (typeof toggleReminderSettings === 'function') toggleReminderSettings(true);
+    if (typeof __dtwRefresh === 'function') __dtwRefresh('reminderDateTime');
+}
+// 卡片徽标：常态「9:00 前」；当天已有超时记录不再显示任何超时文字标签；按时完成后当天不再显示
+// 性能：整张卡片列表共用一次扫描（按 dataVersion + 记录数缓存），避免每张卡遍历全部交易
+let __tbDeadlineBadgeCache = { key: '', map: null };
+function tbDeadlineTodayStatusMap() {
+    const key = (typeof dataVersion !== 'undefined' ? dataVersion : -1) + ':' +
+        ((typeof transactions !== 'undefined' && transactions) ? transactions.length : 0);
+    if (__tbDeadlineBadgeCache.key === key && __tbDeadlineBadgeCache.map) return __tbDeadlineBadgeCache.map;
+    const todayStr = getLocalDateString(new Date());
+    const map = new Map();
+    const list = (typeof transactions !== 'undefined' && transactions) ? transactions : [];
+    for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        if (!t || t.undone) continue;
+        if (t.onTime !== true && t.onTime !== false) continue;
+        // 「当天」按判定所依据的时限日（deadlineSnapshot 的日期部分）计算，跨零点也正确
+        if (String(t.deadlineSnapshot || '').slice(0, 10) !== todayStr) continue;
+        const cur = map.get(t.taskId) || { onTime: false, late: false };
+        if (t.onTime === true) cur.onTime = true; else cur.late = true;
+        map.set(t.taskId, cur);
+    }
+    __tbDeadlineBadgeCache = { key, map };
+    return map;
+}
+function tbDeadlineCardBadge(task) {
+    const cfg = tbDeadlineConfig(task);
+    if (!cfg) return '';
+    const status = tbDeadlineTodayStatusMap().get(task.id);
+    // [v9.45.1] 超时不再显示任何文字标签（仅迷你卡标题浅灰表达）
+    if (status && (status.onTime || status.late)) return '';
+    return `<span class="task-deadline-badge">${tbDeadlineTimeLabel(cfg.time)} 前</span>`;
+}
+// [v9.45.1] 迷你卡超时态：不显示徽标，改用标题变浅灰表示（标准卡超时则不显示徽标）
+function tbDeadlineMiniLate(task) {
+    const cfg = tbDeadlineConfig(task);
+    if (!cfg) return false;
+    const status = tbDeadlineTodayStatusMap().get(task.id);
+    return !!(status && status.late && !status.onTime);
+}
+// 完成提示（逐字使用）
+function tbDeadlineCompletionPrompt(task, tx) {
+    if (!task || !tx) return;
+    if (tx.onTime !== true && tx.onTime !== false) return;
+    // 文案要求「+8 分钟」：数字与中文单位之间保留一个空格
+    const amountText = ((typeof formatTime === 'function')
+        ? formatTime(Math.abs(tx.amount || 0))
+        : String(Math.abs(tx.amount || 0))).replace(/(\d)(小时|分钟|秒)/g, '$1 $2');
+    if (tx.onTime === false) {
+        showToast(`${task.name} · 超时完成  基础奖励减半，+${amountText}`, 3600, { sub: '不计习惯、连胜与周期额度' });
+    } else {
+        showToast(`${task.name} · 按时完成  +${amountText}`, 3000);
+    }
+}
+// 补录超时确认：标题/正文/按钮逐字使用
+function tbDeadlineConfirmLate(filledTimeStr, deadlineLabel) {
+    return new Promise((resolve) => {
+        const modal = document.getElementById('confirmModal');
+        if (!modal) { resolve(true); return; }
+        document.getElementById('confirmModalTitle').textContent = '这次记为超时完成';
+        document.getElementById('confirmModalContent').textContent =
+            `填写时间 ${filledTimeStr} 晚于时限 ${deadlineLabel}。本次只记录并发放基础奖励的 50%，不计入习惯、连胜与周期额度。`;
+        const buttons = modal.querySelectorAll('.modal-content > div:last-child button');
+        if (buttons.length >= 2) {
+            buttons[0].textContent = '取消';
+            buttons[1].textContent = '继续记录';
+        }
+        // 复用全局确认弹窗的 Promise 通道；清掉可能残留的 callback 模式回调
+        confirmModalCallback = null;
+        confirmResolve = resolve;
+        modal.classList.add('show');
+    });
+}
+
 // [v9.0.10 完善] 时间参数规整工具：把任意输入规整为 Date 对象或 null
 // 修 Bug ①：`getPreviousPeriodEnd` / `stepToNextPeriodEnd` 等函数被传入 null/0/字符串时
 // 调用 `.getDay()` / `.setDate()` 会抛 TypeError: baseDate.getDay is not a function
@@ -1567,6 +1810,10 @@ function renderTaskCards(taskList, options = {}) {
         // [v9.37.2] 迷你卡片：本周期习惯已达标 → 任务名加 .habit-met（CSS 变金色），不新增任何元素
         const habitMetNameClass = (task.isHabit && typeof isHabitPeriodMet === 'function' && isHabitPeriodMet(task))
             ? ' habit-met' : '';
+        // [v9.45.0] 时限徽标：常态「9:00 前」；当天已有超时记录时不显示任何超时文字标签；按时完成后当天不显示
+        const deadlineBadge = tbDeadlineCardBadge(task);
+        // [v9.45.1] 迷你卡超时不显示徽标，改为标题变浅灰
+        const miniDeadlineLate = tbDeadlineMiniLate(task);
 
         // [v9.18.2] 迷你卡片模式：1行（色条+任务名+按钮）；运行中任务渲染为标准卡并跳出 grid
         // [v9.20.4] 长按升格的迷你卡也走标准卡模板（停留 10 秒后自动退回）
@@ -1598,7 +1845,7 @@ function renderTaskCards(taskList, options = {}) {
                     default: actionButton = `<button class="task-btn primary solo" onclick="startTask(event, '${task.id}')">开始</button>`; break;
                 }
             }
-            const miniSingleRow = `<div class="task-row mini-single-row"><div class="task-category mini-category-label" style="--category-gradient: ${getCategoryGradient(color)}; --cat-rgb: ${(() => { const rgb = hexToRgb(color); return rgb ? `${rgb.r}, ${rgb.g}, ${rgb.b}` : '124, 77, 255'; })()}; background: ${getCategoryGradient(color)};">${safeCategory.charAt(0)}</div><div class="task-name${habitMetNameClass}" title="${safeTaskName}">${safeTaskName}</div><div class="mini-actions-inline">${actionButton}</div></div>`;
+            const miniSingleRow = `<div class="task-row mini-single-row"><div class="task-category mini-category-label" style="--category-gradient: ${getCategoryGradient(color)}; --cat-rgb: ${(() => { const rgb = hexToRgb(color); return rgb ? `${rgb.r}, ${rgb.g}, ${rgb.b}` : '124, 77, 255'; })()}; background: ${getCategoryGradient(color)};">${safeCategory.charAt(0)}</div><div class="task-name${habitMetNameClass}${miniDeadlineLate ? ' deadline-late' : ''}" title="${safeTaskName}">${safeTaskName}</div>${deadlineBadge}<div class="mini-actions-inline">${actionButton}</div></div>`;
             return `<div class="task-card task-card-mini ${cardStyleClass} ${habitClass} ${hasBgClass}" ${habitStyle} data-task-id="${task.id}" oncontextmenu="return false" onpointerdown="window.__pinMiniStart &amp;&amp; window.__pinMiniStart('${task.id}', event)" onpointerup="window.__pinMiniCancel &amp;&amp; window.__pinMiniCancel('${task.id}')" onpointerleave="window.__pinMiniCancel &amp;&amp; window.__pinMiniCancel('${task.id}')" ontouchmove="window.__pinMiniCancel &amp;&amp; window.__pinMiniCancel('${task.id}')">${bgHtml}${miniSingleRow}</div>`;
         }
 
@@ -1638,6 +1885,7 @@ function renderTaskCards(taskList, options = {}) {
         const titleRow = `<div class="task-row title-row">
                             <div class="task-name-wrap">
                                 <div class="task-name" title="${safeTaskName}">${safeTaskName}</div>
+                                ${deadlineBadge}
                                 ${noteIcon}
                             </div>
                             <!-- [v6.2.4-Fix] 改用 div 替代 button 以彻底根除原生样式干扰 -->
@@ -3056,7 +3304,12 @@ function showTaskModal() {
     if (noteToggle) { noteToggle.checked = false; toggleTaskNoteInput(false); }
     // [v9.14.0] 重置背景图开关与预览
     const bgToggle = document.getElementById('isTaskBgToggle');
-    if (bgToggle) { bgToggle.checked = false; toggleTaskBgInput(false); }
+    if (bgToggle) { bgToggle.checked = false; toggleTaskBgInput(false, { scroll: false }); }
+    // [v9.45.0] 重置时限（默认关闭、09:00）
+    const deadlineToggle = document.getElementById('isDeadlineToggle');
+    if (deadlineToggle) deadlineToggle.checked = false;
+    tbDeadlineWriteFormTime('09:00');
+    toggleDeadlineSettings(false);
 
     populateAppSuggestions();
     const appInput = document.getElementById('taskAppPackage');
@@ -3090,8 +3343,11 @@ function showTaskModal() {
     // [dt-wheel] 表单重置后同步「提醒时间」滚轮显示
     if (typeof __dtwRefresh === 'function') __dtwRefresh('reminderDateTime');
     document.getElementById('taskModal').classList.add('show'); 
+    __taskWheelInstall();
+    __tbApplyTaskBgStyleChips();
+    __tbRenderTaskBgJob();
 }
-function hideTaskModal() { document.getElementById('taskModal').classList.remove('show'); clearFormErrors(); }
+function hideTaskModal() { document.getElementById('taskModal').classList.remove('show'); __taskWheelRelease(); clearFormErrors(); }
 function editTask(task) { 
     if (!task) return;
     currentEditingTask = task; 
@@ -3154,6 +3410,12 @@ function editTask(task) {
         if (form.targetTime) form.targetTime.value = parseFloat((task.goal.value / 60).toFixed(2));
         if (form.bonusReward) form.bonusReward.value = parseFloat(((task.goal.bonus || 0) / 60).toFixed(2));
     }
+    // [v9.45.0] 回填时限（老任务无 deadline → 默认关闭 09:00）
+    const deadlineToggle = document.getElementById('isDeadlineToggle');
+    const dl = task.deadline;
+    if (deadlineToggle) deadlineToggle.checked = !!(dl && dl.enabled);
+    tbDeadlineWriteFormTime((dl && dl.time) || '09:00');
+    toggleDeadlineSettings(!!(dl && dl.enabled));
     // [v7.24.0] 编辑时根据是否有备注设置开关状态
     const hasNote = !!(task.note && task.note.trim());
     const noteToggle = document.getElementById('isTaskNoteToggle');
@@ -3162,7 +3424,7 @@ function editTask(task) {
     // [v9.14.0] 编辑时回填背景图
     const hasBg = !!(task.backgroundImage);
     const bgToggle = document.getElementById('isTaskBgToggle');
-    if (bgToggle) { bgToggle.checked = hasBg; toggleTaskBgInput(hasBg); }
+    if (bgToggle) { bgToggle.checked = hasBg; toggleTaskBgInput(hasBg, { scroll: false }); }
     updateTaskBgPreview(task.backgroundImage || '');
     // [v7.22.1] 编辑时自适应备注高度
     const noteEl = document.getElementById('taskNote');
@@ -3218,6 +3480,9 @@ function editTask(task) {
     // [dt-wheel] 回填后同步「提醒时间」滚轮显示
     if (typeof __dtwRefresh === 'function') __dtwRefresh('reminderDateTime');
     document.getElementById('taskModal').classList.add('show'); 
+    __taskWheelInstall();
+    __tbApplyTaskBgStyleChips();
+    __tbRenderTaskBgJob();
 }
 
 /**
@@ -3464,12 +3729,14 @@ function updateFormForTaskType() {
         }
         toggleGoalSettings();
     }
-    
+    // [v9.45.0] 时限整块：仅获得类任务显示（消费类任务整块隐藏）
+    tbDeadlineRefreshForType();
+
     // 5. 动态修改时间倍率标签
     const multiplierLabel = document.querySelector('#multiplierGroup .form-label');
     if (multiplierLabel) {
         if (taskType === 'continuous_redeem') {
-            multiplierLabel.textContent = '消耗倍率 *';
+            multiplierLabel.textContent = '消费倍率 *';
         } else {
             multiplierLabel.textContent = '获得倍率 *';
         }
@@ -3622,7 +3889,90 @@ function toggleGoalSettings(forceState) {
         const bonusInput = document.getElementById('bonusReward');
         if (targetInput) targetInput.value = '';
         if (bonusInput) bonusInput.value = '';
+        __taskTimePaint();
     }
+}
+
+// [v9.44.0] 任务时长数字滚轮（复用 app-sleep.js 的 sdp 长按滚轮）
+// 值仍以「分钟」写回原有 hidden input，保存 / 校验链路不变；滚轮只负责小时与分钟的读写与显示。
+const __TASK_TIME_FIELDS = {
+    taskFixed: 'fixedTime',
+    taskConsume: 'consumeTime',
+    taskTarget: 'targetTime',
+    taskBonus: 'bonusReward'
+};
+function __taskTimeTotal(scene) {
+    const input = document.getElementById(__TASK_TIME_FIELDS[scene]);
+    const v = input ? parseFloat(input.value) : 0;
+    return isNaN(v) ? 0 : Math.max(0, Math.round(v));
+}
+function __taskTimePaint() {
+    // [v9.45.0] 时限时间槽（HH:mm）与分钟总量无关，单独绘制
+    tbDeadlinePaintFormTime();
+    Object.keys(__TASK_TIME_FIELDS).forEach((scene) => {
+        const total = __taskTimeTotal(scene);
+        const h = Math.floor(total / 60);
+        const m = total % 60;
+        document.querySelectorAll('.sdp-field[data-sdp-scene="' + scene + '"] .sdp-num[data-sdp-unit="h"]').forEach((el) => {
+            const t = String(h);
+            if (el.textContent !== t) el.textContent = t;
+        });
+        document.querySelectorAll('.sdp-field[data-sdp-scene="' + scene + '"] .sdp-num[data-sdp-unit="m"]').forEach((el) => {
+            const t = String(m);
+            if (el.textContent !== t) el.textContent = t;
+        });
+    });
+}
+const __TASK_WHEEL_CTX = {
+    spec(mode, scene, unit) {
+        // [v9.45.0] 时限：小时 0–23 / 分钟 0–59，均为 1 分钟/小时步长（循环由 mode=time 决定）
+        return unit === 'h' ? { min: 0, max: 23, step: 1 } : { min: 0, max: 59, step: 1 };
+    },
+    value(mode, scene, unit) {
+        if (scene === 'taskDeadline') {
+            const p = tbDeadlineReadFormTime().split(':').map(Number);
+            return unit === 'h' ? p[0] : p[1];
+        }
+        const total = __taskTimeTotal(scene);
+        return unit === 'h' ? Math.floor(total / 60) : total % 60;
+    },
+    write(mode, scene, unit, v) {
+        if (scene === 'taskDeadline') {
+            const p = tbDeadlineReadFormTime().split(':').map(Number);
+            let h = p[0];
+            let m = p[1];
+            if (unit === 'h') h = v; else m = v;
+            const pad = (n) => (n < 10 ? '0' + n : String(n));
+            tbDeadlineWriteFormTime(pad(h) + ':' + pad(m));
+            tbDeadlineRefreshHint();
+            return;
+        }
+        const total = __taskTimeTotal(scene);
+        let h = Math.floor(total / 60);
+        let m = total % 60;
+        if (unit === 'h') h = v; else m = v;
+        const input = document.getElementById(__TASK_TIME_FIELDS[scene]);
+        if (input) input.value = String(h * 60 + m);
+        __taskTimePaint();
+    },
+    paint() { __taskTimePaint(); },
+    // [v9.44.1] 点按路径使用数字菜单；长按仍走数字滚轮
+    tapPick(mode, scene, unit) {
+        // [v9.45.0] 时限：小时显示「时」、分钟显示「分钟」
+        if (scene === 'taskDeadline') return { label: unit === 'h' ? '时' : '分钟' };
+        return { label: unit === 'h' ? '小时' : '分钟' };
+    }
+};
+function __taskWheelInstall() {
+    if (typeof __sdpUseContext !== 'function' || typeof __sdpBindDigits !== 'function') return;
+    __sdpUseContext(__TASK_WHEEL_CTX);
+    const host = document.getElementById('taskModal');
+    if (host) __sdpBindDigits(host, __TASK_WHEEL_CTX);
+    __taskTimePaint();
+}
+function __taskWheelRelease() {
+    if (typeof __sdpAbort === 'function') __sdpAbort();
+    if (typeof __sdpUseContext === 'function') __sdpUseContext(null);
 }
 // [v7.24.0] 任务备注开关切换
 function toggleTaskNoteInput(forceState) {
@@ -3636,13 +3986,23 @@ function toggleTaskNoteInput(forceState) {
 }
 
 // [v9.14.0] 任务卡片背景图开关切换
-function toggleTaskBgInput(forceState) {
+// [v9.44.1] 打开时自动滚动到 AI 生成按钮，省掉"开关后还要手动上滑"的一步
+function toggleTaskBgInput(forceState, opts = {}) {
     const isEnabled = typeof forceState === 'boolean' ? forceState : document.getElementById('isTaskBgToggle').checked;
-    document.getElementById('taskBgInputGroup').classList.toggle('hidden', !isEnabled);
+    const group = document.getElementById('taskBgInputGroup');
+    group.classList.toggle('hidden', !isEnabled);
     if (!isEnabled) {
         document.getElementById('taskBackgroundImage').value = '';
         updateTaskBgPreview('');
+        return;
     }
+    if (opts && opts.scroll === false) return;
+    requestAnimationFrame(() => {
+        const anchor = document.getElementById('taskBgAiBtn') || group;
+        if (!anchor || typeof anchor.scrollIntoView !== 'function') return;
+        try { anchor.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+        catch (e) { anchor.scrollIntoView(); }
+    });
 }
 
 // [v9.14.0] 更新背景图预览
@@ -3802,14 +4162,352 @@ async function uploadTaskBackgroundImage(taskId, dataUrl) {
     return res.downloadUrl;
 }
 
-// [v9.17.0] 任务卡片 AI 生图：UI 入口、防误触弹窗、PWA 端上传
+// [v9.44.1] 任务卡片 AI 生图：全局任务 + 可离开页面 + 右下角悬浮进度
+// 画风 / 任务状态 / 预览图都挂在页面级对象上，不再依赖任务弹窗是否打开。
+const TB_TASK_BG_JOB_KEY = 'tb_taskBgGenJobV1';
+const TB_TASK_BG_JOB_TTL = 30 * 60 * 1000;
+const TB_TASK_BG_STYLES = ['watercolor', 'minimal', 'ink', 'film', 'sketch', 'cyber'];
+
+let __taskBgGenJob = null;
 let __taskBgGenAbortController = null;
+let __taskBgGenTicker = null;
+let __taskBgGenStyle = 'watercolor';
+
+function getTaskBgStyle() {
+    return __taskBgGenStyle;
+}
+
+function selectTaskBgStyle(el) {
+    const style = el && el.dataset ? el.dataset.style : '';
+    if (!style || TB_TASK_BG_STYLES.indexOf(style) < 0) return;
+    __taskBgGenStyle = style;
+    __tbApplyTaskBgStyleChips();
+}
+
+function __tbApplyTaskBgStyleChips() {
+    const row = document.getElementById('taskBgStyleRow');
+    if (!row) return;
+    row.querySelectorAll('.task-bg-style-chip').forEach(btn => {
+        const on = btn.dataset.style === __taskBgGenStyle;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+}
+
+function __tbNewTaskBgJobId() {
+    return 'bg_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+function __tbSaveTaskBgJob() {
+    try {
+        if (!__taskBgGenJob) {
+            localStorage.removeItem(TB_TASK_BG_JOB_KEY);
+            return;
+        }
+        const j = __taskBgGenJob;
+        localStorage.setItem(TB_TASK_BG_JOB_KEY, JSON.stringify({
+            id: j.id,
+            status: j.status,
+            startedAt: j.startedAt,
+            endedAt: j.endedAt,
+            taskId: j.taskId || null,
+            taskName: j.taskName || '',
+            style: j.style || 'watercolor',
+            previewUrl: j.previewUrl || '',
+            error: j.error || '',
+            snapshot: j.snapshot || null
+        }));
+    } catch (e) { /* 配额不足时静默降级：仅丢失重进恢复能力 */ }
+}
+
+function __tbLoadSavedTaskBgJob() {
+    try {
+        const raw = localStorage.getItem(TB_TASK_BG_JOB_KEY);
+        if (!raw) return null;
+        const j = JSON.parse(raw);
+        if (!j || !j.startedAt) return null;
+        if (Date.now() - j.startedAt > TB_TASK_BG_JOB_TTL) {
+            localStorage.removeItem(TB_TASK_BG_JOB_KEY);
+            return null;
+        }
+        return j;
+    } catch (e) {
+        return null;
+    }
+}
+
+function __tbTaskBgJobTargetsForm(formData) {
+    const job = __taskBgGenJob;
+    if (!job || job.status !== 'running') return false;
+    if (job.taskId) return !!(currentEditingTask && currentEditingTask.id === job.taskId);
+    return !currentEditingTask && ((formData && formData.name) || '').trim() === job.taskName;
+}
+
+function __tbJobMatchesCurrentForm() {
+    const job = __taskBgGenJob;
+    if (!job) return false;
+    if (job.taskId) return !!(currentEditingTask && currentEditingTask.id === job.taskId);
+    const name = (document.getElementById('taskName')?.value || '').trim();
+    return !currentEditingTask && !!name && name === job.taskName;
+}
+
+function __tbPreloadTaskBgImage(url, timeoutMs = 8000) {
+    return new Promise((resolve, reject) => {
+        if (!url) { reject(new Error('缺少图片地址')); return; }
+        const img = new Image();
+        let settled = false;
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            reject(new Error('图片加载超时'));
+        }, timeoutMs);
+        img.onload = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(url);
+        };
+        img.onerror = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error('图片加载失败'));
+        };
+        img.src = url;
+    });
+}
+
+function __tbEnsureTaskBgFloat() {
+    let el = document.getElementById('taskBgGenFloat');
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = 'taskBgGenFloat';
+    el.className = 'task-bg-gen-float';
+    el.style.display = 'none';
+    el.innerHTML = `
+        <div class="tbgf-spinner" id="taskBgGenFloatSpinner"></div>
+        <div class="tbgf-body">
+            <div class="tbgf-title" id="taskBgGenFloatTitle">正在生成任务背景图</div>
+            <div class="tbgf-sub" id="taskBgGenFloatSub">已用 0 秒</div>
+        </div>
+        <button type="button" class="tbgf-action" id="taskBgGenFloatOpen" onclick="__tbOpenTaskBgJob()">查看</button>
+        <button type="button" class="tbgf-secondary" id="taskBgGenFloatSecondary" onclick="__tbTaskBgFloatSecondary()">取消</button>
+    `;
+    document.body.appendChild(el);
+    return el;
+}
+
+function __tbRenderTaskBgJob() {
+    const job = __taskBgGenJob;
+    const el = __tbEnsureTaskBgFloat();
+    const aiBtn = document.getElementById('taskBgAiBtn');
+    const pickBtn = document.getElementById('taskBgPickBtn');
+    const removeBtn = document.getElementById('taskBgRemoveBtn');
+    const statusEl = document.getElementById('taskBgStatus');
+    const matches = __tbJobMatchesCurrentForm();
+    const running = !!(job && job.status === 'running');
+
+    if (!job) {
+        el.style.display = 'none';
+        if (aiBtn) {
+            aiBtn.disabled = false;
+            aiBtn.classList.remove('is-cancel');
+            aiBtn.textContent = 'AI 生成';
+            aiBtn.title = 'AI 生成任务背景图';
+        }
+        if (pickBtn) pickBtn.disabled = false;
+        if (removeBtn) removeBtn.disabled = !(document.getElementById('taskBackgroundImage')?.value || '');
+        if (statusEl) statusEl.textContent = '';
+        return;
+    }
+
+    const elapsed = Math.max(0, Math.floor(((job.endedAt || Date.now()) - job.startedAt) / 1000));
+    el.style.display = 'flex';
+    el.classList.toggle('is-done', job.status === 'done');
+    el.classList.toggle('is-error', job.status === 'error' || job.status === 'interrupted' || job.status === 'cancelled');
+
+    const spinner = document.getElementById('taskBgGenFloatSpinner');
+    const title = document.getElementById('taskBgGenFloatTitle');
+    const sub = document.getElementById('taskBgGenFloatSub');
+    const action = document.getElementById('taskBgGenFloatOpen');
+    const secondary = document.getElementById('taskBgGenFloatSecondary');
+    if (spinner) spinner.textContent = job.status === 'done' ? '✓' : (running ? '' : '!');
+    if (title) {
+        title.textContent = running
+            ? '正在生成任务背景图'
+            : (job.status === 'done' ? '背景图已生成' : (job.status === 'cancelled' ? '已取消生图' : '生成背景图失败'));
+    }
+    if (sub) {
+        sub.textContent = running
+            ? ('已用 ' + elapsed + ' 秒 · 预计 20-30 秒')
+            : (job.status === 'done' ? '点击查看并保存到任务' : (job.error || '点击查看后重试'));
+    }
+    if (action) action.textContent = '查看';
+    if (secondary) secondary.textContent = running ? '取消' : '×';
+
+    const mine = running && matches;
+    const hasImage = !!(document.getElementById('taskBackgroundImage')?.value || '');
+
+    if (statusEl) {
+        statusEl.textContent = !matches ? ''
+            : (mine ? '生成中'
+            : (job.status === 'done' ? '已生成'
+            : (job.status === 'error' || job.status === 'interrupted' ? '生成失败'
+            : (job.status === 'cancelled' ? '已取消' : ''))));
+    }
+
+    if (aiBtn) {
+        if (mine) {
+            aiBtn.disabled = false;
+            aiBtn.classList.add('is-cancel');
+            aiBtn.textContent = '取消 ' + elapsed + 's';
+            aiBtn.title = '点击取消生成';
+        } else {
+            aiBtn.disabled = false;
+            aiBtn.classList.remove('is-cancel');
+            aiBtn.textContent = job.status === 'done' && hasImage ? '重新生成'
+                : (job.status === 'error' || job.status === 'interrupted' ? '重试' : 'AI 生成');
+            aiBtn.title = 'AI 生成任务背景图';
+        }
+    }
+    if (pickBtn) pickBtn.disabled = mine;
+    if (removeBtn) removeBtn.disabled = mine || !hasImage;
+}
+
+function __tbStartTaskBgTicker() {
+    __tbStopTaskBgTicker();
+    __taskBgGenTicker = setInterval(() => {
+        if (!__taskBgGenJob || __taskBgGenJob.status !== 'running') return;
+        __tbRenderTaskBgJob();
+    }, 1000);
+}
+
+function __tbStopTaskBgTicker() {
+    if (__taskBgGenTicker) {
+        clearInterval(__taskBgGenTicker);
+        __taskBgGenTicker = null;
+    }
+}
+
+function __tbClearTaskBgJob() {
+    __tbStopTaskBgTicker();
+    __taskBgGenJob = null;
+    try { localStorage.removeItem(TB_TASK_BG_JOB_KEY); } catch (e) {}
+    __tbRenderTaskBgJob();
+}
+
+function __tbDismissTaskBgJob() {
+    const job = __taskBgGenJob;
+    if (job && job.status === 'running') {
+        showToast('生图进行中，请先取消', 1500);
+        return;
+    }
+    __tbClearTaskBgJob();
+}
+
+function __tbTaskBgFloatSecondary() {
+    const job = __taskBgGenJob;
+    if (job && job.status === 'running') {
+        cancelTaskBgGen();
+        return;
+    }
+    __tbDismissTaskBgJob();
+}
+
+function __tbRestoreTaskBgSnapshot(job) {
+    const s = (job && job.snapshot) || {};
+    const nameEl = document.getElementById('taskName');
+    if (nameEl && s.name) nameEl.value = s.name;
+    if (s.category && typeof selectCategory === 'function') selectCategory(s.category);
+    if (s.type) {
+        document.getElementById('taskType').value = s.type;
+        updateFormForTaskType();
+    }
+    if (s.note) {
+        const noteToggle = document.getElementById('isTaskNoteToggle');
+        if (noteToggle) { noteToggle.checked = true; toggleTaskNoteInput(true); }
+        const noteEl = document.getElementById('taskNote');
+        if (noteEl) noteEl.value = s.note;
+    }
+    if (job.style) __taskBgGenStyle = job.style;
+    __tbApplyTaskBgStyleChips();
+}
+
+function __tbAfterOpenTaskBgJob(job) {
+    __tbApplyTaskBgStyleChips();
+    const bgToggle = document.getElementById('isTaskBgToggle');
+    if (bgToggle && !bgToggle.checked) {
+        bgToggle.checked = true;
+        toggleTaskBgInput(true, { scroll: false });
+    }
+    if (job.previewUrl) updateTaskBgPreview(job.previewUrl);
+    __tbRenderTaskBgJob();
+    setTimeout(() => {
+        const anchor = document.getElementById('taskBgAiBtn') || document.getElementById('taskBgInputGroup');
+        if (anchor && typeof anchor.scrollIntoView === 'function') {
+            try { anchor.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+            catch (e) { anchor.scrollIntoView(); }
+        }
+    }, 80);
+}
+
+function __tbOpenTaskBgJob() {
+    const job = __taskBgGenJob;
+    if (!job) return;
+    const modalOpen = !!document.getElementById('taskModal')?.classList.contains('show');
+    const sameForm = __tbJobMatchesCurrentForm();
+    if (!modalOpen || !sameForm) {
+        if (job.taskId) {
+            const t = (typeof tasks !== 'undefined' ? tasks : []).find(x => x.id === job.taskId);
+            if (t) {
+                editTask(t);
+            } else {
+                showTaskModal();
+                __tbRestoreTaskBgSnapshot(job);
+            }
+        } else {
+            showTaskModal();
+            __tbRestoreTaskBgSnapshot(job);
+        }
+    }
+    __tbAfterOpenTaskBgJob(job);
+}
+
+function __tbRestoreTaskBgGenJob() {
+    const saved = __tbLoadSavedTaskBgJob();
+    if (!saved) return;
+    if (saved.status === 'running') {
+        saved.status = 'interrupted';
+        saved.endedAt = Date.now();
+        saved.error = '上次生图已中断，点击查看后重试';
+    }
+    __taskBgGenJob = saved;
+    if (saved.style) __taskBgGenStyle = saved.style;
+    __tbRenderTaskBgJob();
+    if (saved.status === 'done' && saved.previewUrl) {
+        showToast('上次生成的背景图已就绪，点击右下角查看', 3000);
+    }
+}
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', __tbRestoreTaskBgGenJob);
+} else {
+    setTimeout(__tbRestoreTaskBgGenJob, 0);
+}
 
 /**
- * [v9.17.0-fix] UI: 用户点击"AI 生成"按钮触发
- * 流程：参数校验 → 防误触弹窗 → 调 AI 生图（LLM 提取 + 生图） → 上传云存储 → 注入预览
+ * [v9.44.1] 用户点击"AI 生成"：创建全局任务，允许离开任务弹窗
  */
 async function generateTaskBackgroundImage() {
+    // [v9.44.2] 同一任务生成中时，这个按钮就是「取消」，不受任务名输入影响
+    if (__taskBgGenJob && __taskBgGenJob.status === 'running') {
+        if (__tbJobMatchesCurrentForm()) {
+            cancelTaskBgGen();
+            return;
+        }
+        showAlert('已有生图任务进行中，请稍候或先取消', '提示');
+        return;
+    }
+
     const taskNameInput = document.getElementById('taskName');
     const taskName = (taskNameInput?.value || '').trim();
     if (!taskName) {
@@ -3817,126 +4515,133 @@ async function generateTaskBackgroundImage() {
         taskNameInput?.focus();
         return;
     }
+    if (__taskBgGenJob) __tbClearTaskBgJob();
 
-    // [v9.17.0-fix] 收集更丰富的任务信息，让 AI 生图与任务强相关
+    // 收集任务信息，让 AI 生图与任务强相关
     const noteEl = document.getElementById('taskNote');
     const note = (noteEl?.value || '').trim();
     const categoryEl = document.getElementById('taskCategory');
     const category = (categoryEl?.value || '').trim();
-    // 颜色：优先 currentEditingTask.color，否则从分类色取
     let colorHex = '';
     if (currentEditingTask && currentEditingTask.color) {
         colorHex = currentEditingTask.color;
     } else if (typeof getCategoryColorSafe === 'function' && category) {
         try { colorHex = getCategoryColorSafe(category) || ''; } catch (e) {}
     }
-    // 类型
     const type = (currentEditingTask && currentEditingTask.type) || '';
 
-    if (__taskBgGenAbortController) {
-        showAlert('AI 生图中，请稍候', '提示');
-        return;
-    }
-
-    const aiBtn = document.getElementById('taskBgAiBtn');
-    if (aiBtn) { aiBtn.disabled = true; aiBtn.textContent = '✨ 生成中...'; }
-
+    const style = __taskBgGenStyle;
+    const snapshot = { name: taskName, note, category, colorHex, type, style };
+    const job = {
+        id: __tbNewTaskBgJobId(),
+        status: 'running',
+        startedAt: Date.now(),
+        endedAt: 0,
+        taskId: currentEditingTask ? currentEditingTask.id : null,
+        taskName,
+        style,
+        stage: '正在生成背景图...',
+        previewUrl: '',
+        error: '',
+        snapshot
+    };
+    __taskBgGenJob = job;
     __taskBgGenAbortController = new AbortController();
-    showTaskBgGenModal();
+    const abortSignal = __taskBgGenAbortController.signal;
+    __tbSaveTaskBgJob();
+    __tbStartTaskBgTicker();
+    __tbRenderTaskBgJob();
 
     try {
-        // 1. AI 生图（内部两步：LLM 提取 + 生图）
         const result = await AI_ASSISTANT_SERVICE.generateTaskBackgroundImage(
             { name: taskName, note, category, colorHex, type },
             {
                 aspectRatio: '3:2',
-                abortSignal: __taskBgGenAbortController.signal,
-                onProgress: (stage) => updateTaskBgGenStage(stage)
+                style,
+                abortSignal,
+                onProgress: (stage) => {
+                    if (__taskBgGenJob !== job) return;
+                    job.stage = stage;
+                    __tbRenderTaskBgJob();
+                }
             }
         );
 
-        // 2. 云函数已在上游完成生成+上传云存储（[v9.36.0] 返回 downloadUrl，无 base64）
+        if (abortSignal.aborted || job.status === 'cancelled') return;
+
+        // 先预加载图片，避免"弹窗关闭后预览空白"的闪白
+        job.stage = '正在载入图片...';
+        __tbRenderTaskBgJob();
         const url = result.downloadUrl;
+        await __tbPreloadTaskBgImage(url, 8000).catch(() => {});
+        if (abortSignal.aborted || job.status === 'cancelled') return;
 
-        // 3. 关闭防误触弹窗
-        hideTaskBgGenModal();
+        job.status = 'done';
+        job.endedAt = Date.now();
+        job.previewUrl = url;
+        __tbStopTaskBgTicker();
+        __tbSaveTaskBgJob();
 
-        // 4. 直接预览（登录时云函数已持久化到云存储；未登录也复用该 URL 预览）
-        updateTaskBgPreview(url);
-        showToast('AI 背景图生成成功', 2000);
-
-        // 5. 自动打开背景图开关（若未开）
-        const bgToggle = document.getElementById('isTaskBgToggle');
-        if (bgToggle && !bgToggle.checked) {
-            bgToggle.checked = true;
-            toggleTaskBgInput(true);
+        if (__tbJobMatchesCurrentForm()) {
+            const bgToggle = document.getElementById('isTaskBgToggle');
+            if (bgToggle && !bgToggle.checked) {
+                bgToggle.checked = true;
+                toggleTaskBgInput(true, { scroll: false });
+            }
+            updateTaskBgPreview(url);
         }
+        __tbRenderTaskBgJob();
+        showToast('背景图已生成，可在右下角查看', 2500);
     } catch (err) {
-        hideTaskBgGenModal();
-        if (err && err.message && err.message.includes('已取消')) {
-            showToast('已取消生图', 1500);
-        } else {
-            console.error('[generateTaskBackgroundImage] 生图失败:', err);
-            showAlert('AI 生图失败：' + (err && err.message ? err.message : '未知错误'), '错误');
+        if (job.status === 'cancelled') {
+            __tbRenderTaskBgJob();
+            return;
         }
+        const aborted = abortSignal.aborted || (err && (err.message === '生图已取消' || err.message === '已取消'));
+        job.endedAt = Date.now();
+        if (aborted) {
+            job.status = 'cancelled';
+            __tbStopTaskBgTicker();
+            __tbSaveTaskBgJob();
+            __tbRenderTaskBgJob();
+            showToast('已取消生图', 1500);
+            setTimeout(() => {
+                if (__taskBgGenJob === job && job.status === 'cancelled') __tbClearTaskBgJob();
+            }, 1200);
+            return;
+        }
+        console.error('[generateTaskBackgroundImage] 生图失败:', err);
+        job.status = 'error';
+        job.error = (err && err.message) ? String(err.message).slice(0, 60) : '未知错误';
+        __tbStopTaskBgTicker();
+        __tbSaveTaskBgJob();
+        __tbRenderTaskBgJob();
+        showAlert('AI 生图失败：' + (err && err.message ? err.message : '未知错误'), '错误');
     } finally {
-        __taskBgGenAbortController = null;
-        if (aiBtn) { aiBtn.disabled = false; aiBtn.textContent = '✨ AI 生成'; }
+        if (__taskBgGenAbortController && __taskBgGenAbortController.signal === abortSignal) {
+            __taskBgGenAbortController = null;
+        }
     }
 }
 
 /**
- * [v9.17.0] 防误触弹窗：显示（含阶段文字）
- */
-function showTaskBgGenModal() {
-    let modal = document.getElementById('taskBgGenModal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'taskBgGenModal';
-        modal.className = 'task-bg-gen-modal';
-        modal.innerHTML = `
-            <div class="task-bg-gen-card">
-                <div class="task-bg-gen-spinner"></div>
-                <div class="task-bg-gen-title">AI 正在生成背景图</div>
-                <div class="task-bg-gen-stage" id="taskBgGenStage">正在分析任务信息...</div>
-                <div class="task-bg-gen-tips">约需 10-25 秒，关闭弹窗可取消</div>
-                <button type="button" class="btn btn-secondary task-bg-gen-cancel" id="taskBgGenCancelBtn">取消生图</button>
-            </div>
-        `;
-        document.body.appendChild(modal);
-        const cancelBtn = document.getElementById('taskBgGenCancelBtn');
-        if (cancelBtn) cancelBtn.onclick = cancelTaskBgGen;
-    } else {
-        // 重置阶段文字
-        const stageEl = document.getElementById('taskBgGenStage');
-        if (stageEl) stageEl.textContent = '正在分析任务信息...';
-    }
-    modal.style.display = 'flex';
-}
-
-/**
- * [v9.17.0-fix] 更新防误触弹窗的阶段文字
- */
-function updateTaskBgGenStage(stageText) {
-    const stageEl = document.getElementById('taskBgGenStage');
-    if (stageEl) stageEl.textContent = stageText;
-}
-
-/**
- * [v9.17.0] 防误触弹窗：隐藏
- */
-function hideTaskBgGenModal() {
-    const modal = document.getElementById('taskBgGenModal');
-    if (modal) modal.style.display = 'none';
-}
-
-/**
- * [v9.17.0] 用户点击"取消生图"
+ * [v9.44.1] 用户点击"取消生图"：立即中断请求并收起进度
  */
 function cancelTaskBgGen() {
+    const job = __taskBgGenJob;
+    if (!job || job.status !== 'running') return;
+    job.status = 'cancelled';
+    job.endedAt = Date.now();
     if (__taskBgGenAbortController) {
-        __taskBgGenAbortController.abort();
+        try { __taskBgGenAbortController.abort(); } catch (e) {}
     }
+    __tbStopTaskBgTicker();
+    __tbSaveTaskBgJob();
+    __tbRenderTaskBgJob();
+    showToast('已取消生图', 1500);
+    setTimeout(() => {
+        if (__taskBgGenJob === job && job.status === 'cancelled') __tbClearTaskBgJob();
+    }, 1200);
 }
 
 /**
@@ -3983,7 +4688,7 @@ async function onTaskBgFileSelected(event) {
             const bgToggle = document.getElementById('isTaskBgToggle');
             if (bgToggle && !bgToggle.checked) {
                 bgToggle.checked = true;
-                toggleTaskBgInput(true);
+                toggleTaskBgInput(true, { scroll: false });
             }
         } catch (err) {
             console.error('[onTaskBgFileSelected] 处理失败:', err);
@@ -4035,7 +4740,7 @@ function toggleHabitSettings(forceState) {
     document.getElementById('habitSettingsGroup').classList.toggle('hidden', !isHabit); 
     document.getElementById('habitSettingsGroup').style.marginBottom = isHabit ? '24px' : '0';
     const fixedTimeLabel = document.getElementById('fixedTimeLabel'); 
-    if(fixedTimeLabel) fixedTimeLabel.textContent = isHabit ? '基础奖励 (分钟) *' : '奖励时间 (分钟) *'; 
+    if(fixedTimeLabel) fixedTimeLabel.textContent = isHabit ? '基础奖励 *' : '获得时间 *'; 
     toggleRecurringReminderVisibility(); 
 }
 function toggleReminderSettings(forceState) { 
@@ -4072,48 +4777,34 @@ function syncTaskTypeInlineSelection(value) {
 }
 function showTaskTypeInfoModal() {
     showInfoModal('🧩 任务类型说明', `
-<div style="text-align: left; font-size: 0.9rem; line-height: 1.8;">
-    <p style="margin-bottom: 12px; color: var(--text-color-light);">
+<div style="text-align: left; font-size: 0.875rem; line-height: 1.75; color: var(--text-color);">
+    <p style="font-size: 0.78rem; color: var(--text-color-light); margin-bottom: 12px;">
         任务类型只决定「怎么计时、怎么结算」；习惯与目标是叠加能力，不改变类型。
     </p>
 
-    <p style="margin-bottom: 8px;"><strong style="color: var(--color-earn);">🟢 获得任务</strong></p>
-    <div style="margin-bottom: 16px; padding-left: 8px; color: var(--text-color-light);">
-        <div style="margin-bottom: 10px;">
-            <strong style="color: var(--text-color);">🎯 计次获得</strong><br>
-            完成一次获得固定时间，适合喝水、刷牙、打电话等短动作。<br>
-            <span style="font-size: 0.85rem; opacity: 0.8;">没有单次目标；可开习惯，按周期完成次数打卡。</span>
-        </div>
-        <div>
-            <strong style="color: var(--text-color);">⏱️ 计时获得</strong><br>
-            按实际时长 × 倍率获得时间，适合学习、工作、运动等持续动作。<br>
-            <span style="font-size: 0.85rem; opacity: 0.8;">可开「设置目标」，达到目标再拿额外奖励；可开习惯；长按开始可设本次目标，但只影响进度/提示/闹钟，不影响奖励与习惯。</span>
-        </div>
-    </div>
+    <p style="font-weight: 700; margin-bottom: 6px;">🟢 获得任务</p>
+    <p style="margin-bottom: 4px;"><b>🎯 计次获得</b></p>
+    <p style="color: var(--text-color-light); margin-bottom: 4px;">完成一次获得固定时间，适合喝水、刷牙、打电话等短动作。</p>
+    <p style="font-size: 0.78rem; color: var(--text-color-light); margin-bottom: 12px;">没有单次目标；可开习惯，按周期完成次数打卡。</p>
+    <p style="margin-bottom: 4px;"><b>⏱️ 计时获得</b></p>
+    <p style="color: var(--text-color-light); margin-bottom: 4px;">按实际时长 × 倍率获得时间，适合学习、工作、运动等持续动作。</p>
+    <p style="font-size: 0.78rem; color: var(--text-color-light); margin-bottom: 14px;">可开「设置目标」，达到目标再拿额外奖励；可开习惯；长按开始可设本次目标，但只影响进度/提示/闹钟，不影响奖励与习惯。</p>
 
-    <p style="margin-bottom: 8px;"><strong style="color: var(--color-spend);">🔴 消费任务</strong></p>
-    <div style="margin-bottom: 16px; padding-left: 8px; color: var(--text-color-light);">
-        <div style="margin-bottom: 10px;">
-            <strong style="color: var(--text-color);">💳 计次消费</strong><br>
-            兑换一次扣除固定时间，适合一杯奶茶、一集剧等按次消费。<br>
-            <span style="font-size: 0.85rem; opacity: 0.8;">可开习惯戒除，按配额控制周期次数。</span>
-        </div>
-        <div>
-            <strong style="color: var(--text-color);">⏳ 计时消费</strong><br>
-            按实际时长 × 倍率扣除时间，适合游戏、刷视频等持续消费。<br>
-            <span style="font-size: 0.85rem; opacity: 0.8;">可开习惯戒除，支持配额或动态倍率。</span>
-        </div>
-    </div>
+    <p style="font-weight: 700; margin-bottom: 6px;">🔴 消费任务</p>
+    <p style="margin-bottom: 4px;"><b>💳 计次消费</b></p>
+    <p style="color: var(--text-color-light); margin-bottom: 4px;">兑换一次扣除固定时间，适合一杯奶茶、一集剧等按次消费。</p>
+    <p style="font-size: 0.78rem; color: var(--text-color-light); margin-bottom: 12px;">可开习惯戒除，按配额控制周期次数。</p>
+    <p style="margin-bottom: 4px;"><b>⏳ 计时消费</b></p>
+    <p style="color: var(--text-color-light); margin-bottom: 4px;">按实际时长 × 倍率扣除时间，适合游戏、刷视频等持续消费。</p>
+    <p style="font-size: 0.78rem; color: var(--text-color-light); margin-bottom: 14px;">可开习惯戒除，支持配额或动态倍率。</p>
 
-    <p style="margin-bottom: 8px;"><strong>📌 怎么选</strong></p>
-    <ul style="margin-bottom: 12px; padding-left: 20px; color: var(--text-color-light);">
-        <li>一次动作、收益固定 → 计次获得</li>
-        <li>持续投入、按时长结算 → 计时获得</li>
-        <li>一次兑换、消耗固定 → 计次消费</li>
-        <li>持续娱乐、按时长扣减 → 计时消费</li>
-    </ul>
+    <p style="font-weight: 700; margin-bottom: 6px;">📌 怎么选</p>
+    <p style="color: var(--text-color-light); margin-bottom: 2px;">一次动作、收益固定 → 计次获得</p>
+    <p style="color: var(--text-color-light); margin-bottom: 2px;">持续投入、按时长结算 → 计时获得</p>
+    <p style="color: var(--text-color-light); margin-bottom: 2px;">一次兑换、消耗固定 → 计次消费</p>
+    <p style="color: var(--text-color-light); margin-bottom: 12px;">持续娱乐、按时长扣减 → 计时消费</p>
 
-    <p style="font-size: 0.85rem; color: var(--text-color-light); opacity: 0.8; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color);">
+    <p style="font-size: 0.78rem; color: var(--text-color-light);">
         提示：修改任务类型会清空不适用的配置；「设置目标」只属于计时获得，习惯是独立能力。
     </p>
 </div>
@@ -4569,7 +5260,7 @@ function updateRewardCardDesc(element) {
         descEl.textContent = `第 ${start} 期起获得 期数 × ${value} 分钟`;
     }
 }
-function setTimePreset(fieldId, seconds) { document.getElementById(fieldId).value = seconds; }
+function setTimePreset(fieldId, seconds) { const el = document.getElementById(fieldId); if (el) el.value = seconds; if (typeof __taskTimePaint === 'function') __taskTimePaint(); }
 function setMultiplierPreset(value) { document.getElementById('multiplier').value = value; }
 
 // [v3.18.0] Updated saveTask to include targetCountInPeriod
@@ -4605,6 +5296,13 @@ async function saveTask(event) {
     // [v9.17.2] appScheme 仅在 PWA 有效；保存即生效（即使未填包名），便于无原生安装的应用也能拉起
     formData.appScheme = schemeRaw || null;
 
+    // [v9.44.1] 同一任务的背景图还在生成时，避免保存出"没有背景图"的半成品
+    const __bgToggleOn = document.getElementById('isTaskBgToggle')?.checked;
+    if (__bgToggleOn && typeof __tbTaskBgJobTargetsForm === 'function' && __tbTaskBgJobTargetsForm(formData)) {
+        showToast('背景图生成中，请稍候或先取消', 2000);
+        return;
+    }
+
     let hasError = !formData.name || !formData.category || !formData.type;
     if (!formData.name) showFieldError('taskName', '请输入任务名称');
     if (!formData.category) showFieldError('taskCategory', '请输入任务分类');
@@ -4620,7 +5318,7 @@ async function saveTask(event) {
     formData.goal = null;
     switch (formData.type) {
         case 'reward':
-            formData.fixedTime = Math.round(parseAndValidate('fixedTime', '奖励时间', true) * 60);
+            formData.fixedTime = Math.round(parseAndValidate('fixedTime', '获得时间', true) * 60);
             break;
         case 'instant_redeem':
             formData.consumeTime = Math.round(parseAndValidate('consumeTime', '消费时间', true) * 60);
@@ -4637,6 +5335,15 @@ async function saveTask(event) {
         case 'continuous_redeem':
             formData.multiplier = getMultiplierOrDefault();
             break;
+    }
+    // [v9.45.0] 时限：仅获得类任务保存 deadline；消费类不保存（老任务无此字段 → 默认关闭）
+    if (formData.type === 'reward' || formData.type === 'continuous') {
+        formData.deadline = {
+            enabled: !!document.getElementById('isDeadlineToggle')?.checked,
+            time: tbDeadlineReadFormTime()
+        };
+    } else {
+        formData.deadline = null;
     }
     
     if (formData.isHabit) {
@@ -5252,7 +5959,17 @@ async function processNormalCompletion(task, earnedTime = task.fixedTime, descri
     const isTargetNotMet = options.isTargetNotMet || false;
 
     const multiplier = getEarnMultiplier();
-    const adjustedTime = Math.round(earnedTime * multiplier);
+    // [v9.45.0] 时限结算：fullTotal 为全额基础（含目标加成），fullBase 为其中不含目标加成的部分；
+    // 超时只对基础打五折（LATE_BASE_RATIO），目标加成归 0。未开时限 / 按时 → 金额与升级前完全一致。
+    const goalBonusRaw = Math.max(0, Number(options.goalBonus) || 0);
+    const fullTotal = Math.round(earnedTime * multiplier);
+    const fullBase = Math.round((earnedTime - goalBonusRaw) * multiplier);
+    // 计次类默认用完成时刻判定（计时类由 stopTask 显式传入开始时刻）
+    const __judgeMs = (typeof options.judgeMs === 'number' && Number.isFinite(options.judgeMs))
+        ? options.judgeMs : referenceDate.getTime();
+    // 所属业务日 = 记录的 businessDate（计时任务跨零点时取结束日），再与该日时限比较
+    const settled = tbDeadlineSettle(task, __judgeMs, fullBase, fullTotal, getLocalDateString(referenceDate));
+    const adjustedTime = settled.amount;
     const hasBalanceAdjust = (balanceMode.enabled && multiplier !== 1.0);
     const hasTurboAdjust = (typeof turboMode !== 'undefined' && turboMode.enabled && multiplier !== 1.0);
 
@@ -5266,6 +5983,8 @@ async function processNormalCompletion(task, earnedTime = task.fixedTime, descri
     } else if (hasTurboAdjust) {
         description += ` (原${formatTime(earnedTime)}${includesBonusHint} ×${multiplier} Turbo)`;
     }
+    // [v9.45.0] 超时：描述与详情统一用倍率样式 ×0.5，不再写中文说明
+    if (settled.late) description += ` ×${LATE_BASE_RATIO}`;
 
     const transaction = {
         id: generateId(),
@@ -5279,6 +5998,8 @@ async function processNormalCompletion(task, earnedTime = task.fixedTime, descri
         clientId: clientId, // [v7.37.5] 添加设备标识，使Watch去重生效
         balanceAdjust: hasBalanceAdjust ? { multiplier, originalAmount: earnedTime } : undefined
     };
+    // [v9.45.0] 判定与实发金额四字段一起落库（onTime / deadlineSnapshot / paidBase / paidHabit）
+    tbDeadlineStampTransaction(transaction, settled);
 
     task.completionCount = (task.completionCount || 0) + 1;
     addTransaction(transaction);
@@ -5301,6 +6022,8 @@ async function processNormalCompletion(task, earnedTime = task.fixedTime, descri
             : `${formatNotifyClock(referenceDate.getTime())} 完成 · +${formatTime(adjustedTime)}`;
         showNotification(notifyTitle, notifyMsg, 'task');
     }
+    // [v9.45.0] 完成提示：按时 / 超时两种文案（超时第二行小字）
+    tbDeadlineCompletionPrompt(task, transaction);
 }
 
 // [v4.8.7 Fix] 获取习惯周期数据 (修复：计时戒除任务应统计时长而非次数)
@@ -5340,6 +6063,8 @@ const transactionsInPeriod = transactionList.filter(t => {
     if (t.undone) return false;
     const txType = t.type || (t.amount > 0 ? 'earn' : 'spend');
     if (txType !== targetType) return false;
+    // [v9.45.0] 超时记录不计入习惯周期完成次数（周期额度/目标进度）
+    if (t.onTime === false) return false;
     return isTransactionInHabitPeriod(t, periodStart, periodEnd);
 });
 
@@ -5399,6 +6124,8 @@ function hasHabitValidCompletionOnDate(task, transactionList, dateStr) {
     return transactionList.some(t => {
         if (t.taskId !== task.id) return false;
         if ((t.type || (t.amount > 0 ? 'earn' : 'spend')) !== 'earn') return false;
+        // [v9.45.0] 超时完成不算习惯打卡
+        if (t.onTime === false) return false;
         if (getLocalDateString(t.timestamp) !== dateStr) return false;
         if (hasGoal(task)) {
             if (typeof t.targetMet === 'boolean') return t.targetMet;
@@ -5450,7 +6177,17 @@ async function processHabitCompletion(task, baseReward, referenceDate, descripti
     // 2. 立即添加基础交易，让 streak 在重建时能感知到这笔新记录
     const isBackdate = descriptionDetails.includes('补录');
     const multiplier = getEarnMultiplier();
-    const adjustedReward = Math.round(baseReward * multiplier);
+    // [v9.45.0] 时限结算（唯一入口）：超时只对基础打五折，目标加成/习惯奖励归 0
+    const goalBonusRaw = Math.max(0, Number(extra.goalBonus) || 0);
+    const fullTotal = Math.round(baseReward * multiplier);
+    const fullBase = Math.round((baseReward - goalBonusRaw) * multiplier);
+    // 计次类默认用完成时刻判定（计时类由 stopTask 显式传入开始时刻）
+    const __judgeMs = (typeof extra.judgeMs === 'number' && Number.isFinite(extra.judgeMs))
+        ? extra.judgeMs : referenceDate.getTime();
+    const settled = tbDeadlineSettle(task, __judgeMs, fullBase, fullTotal, getLocalDateString(referenceDate));
+    const adjustedReward = settled.amount;
+    // [v9.45.0] 超时：描述统一用倍率样式 ×0.5，不再写中文说明
+    const lateSuffix = settled.late ? ` ×${LATE_BASE_RATIO}` : '';
     const hasBalanceAdjust = (typeof balanceMode !== 'undefined' && balanceMode.enabled && multiplier !== 1);
     const hasTurboAdjust = (typeof turboMode !== 'undefined' && turboMode.enabled && multiplier !== 1);
     // [v9.34.x-fix] baseReward 可能含达标奖励（stopTask 已拼入），描述明确提示，避免用户误以为全是任务时间
@@ -5463,7 +6200,7 @@ async function processHabitCompletion(task, baseReward, referenceDate, descripti
         taskId: task.id,
         taskName: task.name,
         amount: adjustedReward,
-        description: `${isBackdate ? '' : '完成习惯: '}${task.name}${descriptionDetails}${balanceModeSuffix}`,
+        description: `${isBackdate ? '' : '完成习惯: '}${task.name}${descriptionDetails}${balanceModeSuffix}${lateSuffix}`,
         // [v7.39.0] 不再标记 isStreakAdvancement，由 rebuildHabitStreak 计算streak
         isStreakAdvancement: false,
         timestamp: referenceDate.toISOString(),
@@ -5480,6 +6217,8 @@ async function processHabitCompletion(task, baseReward, referenceDate, descripti
     if (typeof extra.targetMet === 'boolean') {
         transaction.targetMet = extra.targetMet;
     }
+    // [v9.45.0] 判定与实发金额四字段落库
+    tbDeadlineStampTransaction(transaction, settled);
 
     addTransaction(transaction);
     task.completionCount = (task.completionCount || 0) + 1;
@@ -5521,7 +6260,8 @@ function finishHabitCompletionReward(task, transaction, result, ctx) {
     // 4. [v9.34.x-fix] 发放条件与补录路径（triggerHabitRewardCheck）统一为单条件：
     // streak 只在"新周期达标"时增长，同周期内重复完成不会增长 → 不会重复发放；
     // 原有的 (thisCompletionStartsNewStreak || willReachTarget) 双条件会误杀部分正常达标场景
-    const shouldAwardBonus = newStreak > oldStreak;
+    // [v9.45.0] 超时完成不计习惯奖励（即便连胜口径被外部改写，这里也强制为 0）
+    const shouldAwardBonus = newStreak > oldStreak && transaction.onTime !== false;
 
     // 5. 通知与奖励发放
     // [9.34.0] 精简通知：始终携带任务名 + 当前状态/结果，避免"习惯积累中/连胜计算中"占位
@@ -5560,6 +6300,8 @@ function finishHabitCompletionReward(task, transaction, result, ctx) {
             currentBalance += bonusAdjusted;
             // 找到刚添加的基础交易，在内存中合并奖励信息
             transaction.amount = safeBase + bonusAdjusted;
+            // [v9.45.0] 实发习惯奖励（按时才有；超时已在 shouldAwardBonus 处强制为 0）
+            transaction.paidHabit = Math.max(0, Math.round(bonusAdjusted));
             // [v9.34.x-fix] 描述显示实际入账的奖励金额（原显示未乘倍率的原值，与入账金额不一致）
             transaction.description = `${isBackdate ? '' : '完成习惯: '}${task.name}${descriptionDetails} (含习惯奖励 ${formatTime(bonusAdjusted)})${balanceModeSuffix}`;
             transaction.isStreakAdvancement = true;
@@ -5613,6 +6355,8 @@ function finishHabitCompletionReward(task, transaction, result, ctx) {
     if (getLocalDateString(referenceDate) === getLocalDateString(new Date())) {
         showNotification(notificationTitle, notificationBody, 'task');
     }
+    // [v9.45.0] 完成提示：按时 / 超时两种文案（用最终入账金额）
+    tbDeadlineCompletionPrompt(task, transaction);
 }
 // [v7.39.5] 已移除 checkHabitStreak 函数：isBroken 状态已移除，streak=0 直接表示断签，无需额外状态同步
 
@@ -6550,13 +7294,21 @@ async function stopTask(taskId, fromVoice = false) {
                 const __tempMet = runningTask.achieved || totalSeconds >= __tempTargetSec;
                 earnedTimeDescription += ` · 临时目标${formatTime(__tempTargetSec, false).replace(/0秒$/, '').trim()} · ${__tempMet ? '达标' : '未达标'}`;
             }
+            // [v9.45.0] 计时类用开始时刻判时限（含暂停区间反推的真实起点）
+            const __runTiming = buildRunTiming(stopEventTime.getTime(), totalSeconds, pauseHistory);
+            const __judgeMs = __runTiming.startMs;
+            const __deadlineLate = tbDeadlineEvaluate(task, __judgeMs, getLocalDateString(stopEventTime)).onTime === false;
             // [v9.44.0] 奖励判定只看任务级目标，临时目标不影响金额
             const targetMet = hasGoal(task) && totalSeconds >= task.goal.value;
+            // [v9.45.0] 目标加成单独记账：超时只对基础打五折，加成归 0
+            let __goalBonusRaw = 0;
 
             if (targetMet) {
                 const goalBonus = Number(task.goal.bonus) || 0;
+                __goalBonusRaw = goalBonus;
                 baseEarnedTime += goalBonus;
-                if (goalBonus > 0) earnedTimeDescription += ` + ${formatTime(goalBonus)} 达标奖励`;
+                // 超时不发目标加成 → 描述里也不出现「达标奖励」
+                if (goalBonus > 0 && !__deadlineLate) earnedTimeDescription += ` + ${formatTime(goalBonus)} 达标奖励`;
             }
 
             if (task.isHabit) {
@@ -6569,7 +7321,9 @@ async function stopTask(taskId, fromVoice = false) {
                     // [v9.37.2] 但要把「本次是否达标 / 实际时长」写进交易，供 rebuildHabitStreak 判定是否计入习惯次数
                     await processHabitCompletion(task, baseEarnedTime, stopEventTime, earnedTimeDescription, pauseHistory, {
                         rawSeconds: Math.floor(totalSeconds),
-                        targetMet: hasGoal(task) ? !!targetMet : undefined
+                        targetMet: hasGoal(task) ? !!targetMet : undefined,
+                        goalBonus: __goalBonusRaw,
+                        judgeMs: __judgeMs
                     });
                 }
             } else {
@@ -6577,7 +7331,9 @@ async function stopTask(taskId, fromVoice = false) {
                 // [通知格式改造] 透传计时信息，通知展示 起止时刻 · 用时 · ±入账量
                 await processNormalCompletion(task, baseEarnedTime, earnedTimeDescription, stopEventTime, pauseHistory, {
                     isTargetNotMet,
-                    timing: buildRunTiming(stopEventTime.getTime(), totalSeconds, pauseHistory)
+                    timing: __runTiming,
+                    goalBonus: __goalBonusRaw,
+                    judgeMs: __judgeMs
                 });
             }
         } else if (task.type === 'continuous_redeem') {
@@ -7253,6 +8009,8 @@ function addHabitRewardToTransaction(tx, habitBonusReward, newStreak, multiplier
 
     // [v7.39.x-revert] 恢复旧格式字段
     txInList.amount += bonusAdjusted;
+    // [v9.45.0] 实发习惯奖励入库（超时记录不会走到这里）
+    txInList.paidHabit = Math.max(0, Math.round(bonusAdjusted));
     // [v9.34.x-fix] 描述显示实际入账的奖励金额（与正常完成路径 processHabitCompletion 对称，
     // 原显示未乘倍率的原值，与入账金额不一致）
     txInList.description = `完成习惯: ${txInList.taskName} (含习惯奖励 ${formatTime(bonusAdjusted)})${multiplier !== 1 ? ` ×${multiplier} (均衡调整)` : ''}`;
@@ -7285,6 +8043,10 @@ function triggerHabitRewardCheck(task, referenceDate, isBackdate = false, prevSt
 
     // 3. Get the current streak (already updated by caller's rebuild)
     const newStreak = task.habitDetails?.streak || 0;
+
+    // [v9.45.0] 超时完成不发习惯奖励（B 方案：习惯奖励只认 onTime !== false）
+    const __justAddedTx = justAddedTxId ? transactions.find(t => t.id === justAddedTxId) : null;
+    if (__justAddedTx && __justAddedTx.onTime === false) return;
 
     // 4. [v7.39.3] Compare oldStreak (pre-add) vs newStreak (post-add): if increased → award bonus
     if (newStreak > oldStreak) {
@@ -7332,14 +8094,14 @@ function calculateHabitReward(task, streak) {
 }
 
 // --- Backdate Modal ---
-// [v9.45.0] 补录弹窗 · 长按数字滚轮（两种录入方式同屏 + 睡眠闹钟式联动）
+// [v9.44.1] 补录弹窗 · 长按数字滚轮（两种录入方式同屏 + 睡眠闹钟式联动）
 // 复用 app-sleep.js 的 SleepDurationWheel / sdp 长按引擎（同一 420ms 阈值、8px 容差、
 // 闭合竖线→半包括号 240ms 形变、10ms 振动与齿轮音效），这里只提供「字段读写 + 刷新 + 联动」适配层。
 // 原则：滚轮不改变任何落库口径 —— 值仍写回原有 input，
 //       时刻仍以 HH:MM 交给 saveBackdate 的原解析，时长仍按「小时 + 分钟」写入。
 const __BD_PAD2 = (v) => (v < 10 ? '0' + v : String(v));
 
-// [v9.45.0] 两栏同屏后，用「最后一次被用户拖动的那一侧」判断提交口径：
+// [v9.44.1] 两栏同屏后，用「最后一次被用户拖动的那一侧」判断提交口径：
 // 拖过时长＝按时长；拖过开始/结束＝按起止时间。打开弹窗默认按时长（与改造前一致）。
 let __bdTouchedSide = 'duration';
 
@@ -7365,6 +8127,13 @@ function __bdGetInt(id) {
     return isNaN(v) ? 0 : v;
 }
 
+// [v9.44.1] 补录次数（无严格上限，选择器给 1–99 的实用软上限）
+function __bdGetCount() {
+    const el = document.getElementById('backdateCount');
+    const v = parseInt(el && el.value, 10);
+    return isNaN(v) ? 1 : Math.max(1, v);
+}
+
 // 时长的唯一换算（0–1439 分钟）
 function __bdGetDurMin() {
     return Math.max(0, Math.min(1439, __bdGetInt('backdateHours') * 60 + __bdGetInt('backdateMinutes')));
@@ -7385,7 +8154,7 @@ function __bdSetTimeMin(id, total) {
     document.getElementById(id).value = __BD_PAD2(Math.floor(v / 60)) + ':' + __BD_PAD2(v % 60);
 }
 
-// [v9.45.0] 补录日期（年 / 月 / 日）：原 #backdateDate 仍是唯一取值来源
+// [v9.44.1] 补录日期（年 / 月 / 日）：原 #backdateDate 仍是唯一取值来源
 function __bdGetDateParts() {
     const v = (document.getElementById('backdateDate') || {}).value || '';
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
@@ -7411,7 +8180,7 @@ function __bdWriteDate(scene, v) {
     __bdPaint();
 }
 
-// [v9.45.0] 联动唯一入口（对齐睡眠闹钟：起始时刻为锚点，结束 = 开始 + 时长）
+// [v9.44.1] 联动唯一入口（对齐睡眠闹钟：起始时刻为锚点，结束 = 开始 + 时长）
 // 改时长 / 改开始 → 只动结束；改结束 → 只动时长，保证「结束 − 开始 = 时长」恒成立。
 function __bdSyncFromDuration() {
     __bdSetTimeMin('backdateEndTime', __bdGetTimeMin('backdateStartTime') + __bdGetDurMin());
@@ -7439,13 +8208,19 @@ function __bdPaint() {
     setText('#bdDateWheel .sdp-field[data-sdp-scene="bdDateY"] .sdp-num', String(dp.y));
     setText('#bdDateWheel .sdp-field[data-sdp-scene="bdDateM"] .sdp-num', __BD_PAD2(dp.m));
     setText('#bdDateWheel .sdp-field[data-sdp-scene="bdDateD"] .sdp-num', __BD_PAD2(dp.d));
+    // 补录次数
+    setText('#backdateCountMode .sdp-field[data-sdp-scene="bdCount"] .sdp-num', String(__bdGetCount()));
 }
 
 const __BD_WHEEL_CTX = {
     // 小时 0–23；分钟 0–59、步长 1（补录里所有分钟滚轮均按 1 分钟微调；时刻列由引擎按 mode==='time' 循环）
-    // 日期：年 2000–2100（原生日期框原本也不限制上限，超未来仍由原日期校验拦截）、月 1–12、日 1–当月天数
+    // 日期：年 = 当前年份 ±10（共 21 项，避免 2000–2100 全量）、月 1–12、日 1–当月天数
     spec(mode, scene, unit) {
-        if (scene === 'bdDateY') return { min: 2000, max: 2100, step: 1 };
+        if (scene === 'bdCount') return { min: 1, max: 99, step: 1 };
+        if (scene === 'bdDateY') {
+            const y = new Date().getFullYear();
+            return { min: y - 10, max: y + 10, step: 1 };
+        }
         if (scene === 'bdDateM') return { min: 1, max: 12, step: 1 };
         if (scene === 'bdDateD') {
             const p = __bdGetDateParts();
@@ -7454,6 +8229,7 @@ const __BD_WHEEL_CTX = {
         return unit === 'h' ? { min: 0, max: 23, step: 1 } : { min: 0, max: 59, step: 1 };
     },
     value(mode, scene, unit) {
+        if (scene === 'bdCount') return __bdGetCount();
         if (scene === 'bdDateY' || scene === 'bdDateM' || scene === 'bdDateD') {
             const p = __bdGetDateParts();
             return scene === 'bdDateY' ? p.y : (scene === 'bdDateM' ? p.m : p.d);
@@ -7468,6 +8244,11 @@ const __BD_WHEEL_CTX = {
         return unit === 'h' ? parts.h : parts.m;
     },
     write(mode, scene, unit, v) {
+        if (scene === 'bdCount') {
+            document.getElementById('backdateCount').value = String(Math.max(1, Math.min(99, v)));
+            __bdPaint();
+            return;
+        }
         if (scene === 'bdDateY' || scene === 'bdDateM' || scene === 'bdDateD') {
             __bdWriteDate(scene, v);   // 日期不参与时长/时刻联动，也不改变提交口径
             return;
@@ -7491,7 +8272,16 @@ const __BD_WHEEL_CTX = {
         }
         __bdPaint();
     },
-    paint() { __bdPaint(); }
+    paint() { __bdPaint(); },
+    // [v9.44.1] 数字菜单：日期（月/日）、时刻、时长使用数字菜单；
+    // 年份同样进入数字菜单（2000–2100 长列表可滚动）
+    tapPick(mode, scene, unit) {
+        if (scene === 'bdCount') return { label: '次' };
+        if (scene === 'bdDateY') return { label: '年' };
+        if (scene === 'bdDateM') return { label: '月' };
+        if (scene === 'bdDateD') return { label: '日' };
+        return { label: unit === 'h' ? '小时' : '分钟' };
+    }
 };
 
 // 登记上下文 + 绑定长按手势（仅补录弹窗打开期间生效，避免影响睡眠设置）
@@ -7499,7 +8289,7 @@ function __bdInstallWheelContext() {
     if (typeof __sdpUseContext !== 'function' || typeof __sdpBindDigits !== 'function') return;
     __sdpUseContext(__BD_WHEEL_CTX);
     const host = document.getElementById('backdateModal');
-    if (host) __sdpBindDigits(host);
+    if (host) __sdpBindDigits(host, __BD_WHEEL_CTX);
 }
 
 function __bdReleaseWheelContext() {
@@ -7522,7 +8312,7 @@ function showBackdateModal(taskId) {
     document.getElementById('backdateDate').value = `${yyyy}-${mm}-${dd}`;
     
     // Reset forms
-    // [v9.45.0] 两种录入方式同屏，默认值保持上一轮：时长 0 时 30 分；起止时刻以当前时间为基准。
+    // [v9.44.1] 两种录入方式同屏，默认值保持上一轮：时长 0 时 30 分；起止时刻以当前时间为基准。
     //   为保证「结束 − 开始 = 时长」从打开起就成立，开始＝当前时刻、结束＝开始＋30 分钟（跨零点循环）。
     const now = new Date();
     const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -7550,13 +8340,13 @@ function showBackdateModal(taskId) {
     if (typeof __dtwRefresh === 'function') __dtwRefresh('backdateOccurredTime');
 
     document.getElementById('backdateModal').classList.add('show');
-    // [v9.45.0] 登记长按滚轮上下文并刷新数字（真实值仍由隐藏输入框持有）
+    // [v9.44.1] 登记长按滚轮上下文并刷新数字（真实值仍由隐藏输入框持有）
     __bdInstallWheelContext();
     __bdPaint();
 }
 
 function hideBackdateModal() {
-    // [v9.45.0] 关闭弹窗时收起可能展开的数字列并解除上下文（不影响睡眠设置的长按滚轮）
+    // [v9.44.1] 关闭弹窗时收起可能展开的数字列并解除上下文（不影响睡眠设置的长按滚轮）
     __bdReleaseWheelContext();
     document.getElementById('backdateModal').classList.remove('show');
     currentBackdateTaskId = null;
@@ -7576,11 +8366,11 @@ async function saveBackdate(event) {
     
     const dateStr = document.getElementById('backdateDate').value;
     if (!dateStr) { showAlert('请选择补记日期'); return; }
-    // [v9.45.0] 日期改长按滚轮后，原 #backdateDate 变为隐藏（不再触发原生 max 校验），
+    // [v9.44.1] 日期改长按滚轮后，原 #backdateDate 变为隐藏（不再触发原生 max 校验），
     // 因此把「不能晚于今天」这条原规则显式保留在这里（规则本身未变）
     if (dateStr > getLocalDateString(new Date())) { showAlert('补记日期不能晚于今天'); return; }
 
-    // [v9.45.0] 两种录入方式同屏：以用户最后一次实际拖动的那一侧决定校验分支与 occurredAt 口径
+    // [v9.44.1] 两种录入方式同屏：以用户最后一次实际拖动的那一侧决定校验分支与 occurredAt 口径
     // （拖过时长＝按时长；拖过开始/结束＝按起止时间；全程未拖动＝按时长，与改造前默认一致）
     if (currentBackdateMode !== 'count') {
         currentBackdateMode = (__bdTouchedSide === 'range') ? 'range' : 'duration';
@@ -7662,6 +8452,19 @@ async function saveBackdate(event) {
         txOccurredAt = backdateTimestamp.toISOString();
     }
 
+    // [v9.45.0] 补录时限判定：只认「用户填写的发生时刻」（不是补录当下）；未填时刻 → 不判定。
+    // 时刻晚于时限时，先让用户确认「这次记为超时完成」，取消则不写入、留在补录弹窗。
+    let backdateJudgeMs = null;
+    if (filledTimeStr) {
+        const __jm = new Date(`${dateStr}T${filledTimeStr}`).getTime();
+        if (Number.isFinite(__jm)) backdateJudgeMs = __jm;
+    }
+    const __bdDeadlineEval = tbDeadlineEvaluate(task, backdateJudgeMs, dateStr);
+    if (__bdDeadlineEval.onTime === false && (task.type === 'reward' || task.type === 'continuous')) {
+        const __continueLate = await tbDeadlineConfirmLate(filledTimeStr, tbDeadlineTimeLabel(task.deadline.time));
+        if (!__continueLate) return; // 取消：不写入，保留补录弹窗
+    }
+
     let totalAmountEarned = 0;
     let totalAmountSpent = 0;
     let didHabitBackdate = false;
@@ -7681,6 +8484,8 @@ async function saveBackdate(event) {
         let rawSecondsForTx = undefined;
         let hasHistoricalPenalty = false;
         let hasNegativeBalanceWarning = false;
+        let backdateGoalBonusRaw = 0; // [v9.45.0] 目标加成（超时不计入五折基础）
+        let backdateSettled = null;    // [v9.45.0] 本条时限结算结果
 
         // --- Handle Habit Daily Limit Check ---
         // [v7.1.0] 戒除类任务不检查每日上限，因为它们用周期额度控制
@@ -7758,7 +8563,9 @@ async function saveBackdate(event) {
             const backdateGoalBonus = Number(task.goal && task.goal.bonus) || 0;
             if (hasGoal(task) && totalSeconds >= task.goal.value && backdateGoalBonus > 0) {
                 amount += backdateGoalBonus;
-                 description += ` + ${formatTime(backdateGoalBonus)} 达标奖励`;
+                backdateGoalBonusRaw = backdateGoalBonus;
+                // [v9.45.0] 超时不发目标加成 → 描述里也不出现
+                if (__bdDeadlineEval.onTime !== false) description += ` + ${formatTime(backdateGoalBonus)} 达标奖励`;
             }
             // [v5.7.0] 修复：continuous 类型的习惯任务补录也需要触发 rebuildHabitStreak
             if (task.isHabit) {
@@ -7813,13 +8620,18 @@ async function saveBackdate(event) {
         let balanceAdjustInfo = null;
         if (transactionType === 'earn') {
             const multiplier = getEarnMultiplier();
+            const originalAmount = amount;
+            // [v9.45.0] 时限结算（唯一入口）：fullTotal 含目标加成，fullBase 不含；超时只对基础打五折
+            const fullTotal = Math.round(originalAmount * multiplier);
+            const fullBase = Math.round((originalAmount - backdateGoalBonusRaw) * multiplier);
+            backdateSettled = tbDeadlineSettle(task, backdateJudgeMs, fullBase, fullTotal, dateStr);
+            amount = backdateSettled.amount;
             if (multiplier !== 1.0) {
-                const originalAmount = amount;
-                amount = Math.round(amount * multiplier);
                 const tag = (typeof turboMode !== 'undefined' && turboMode.enabled) ? 'Turbo' : '均衡调整';
                 description += ` ×${multiplier} (${tag})`;
                 balanceAdjustInfo = { multiplier, originalAmount };
             }
+            if (backdateSettled.late) description += ` ×${LATE_BASE_RATIO}`;
         } else if (transactionType === 'spend' && getSpendMultiplier() !== 1.0) {
             // [v9.34.0] 消费补录统一走消费倍率：turbo 下 ×1.5（负余额惩罚已全面取消）
             const multiplier = getSpendMultiplier();
@@ -7864,6 +8676,11 @@ async function saveBackdate(event) {
             timeSource: txTimeSource,
             timePrecision: txTimePrecision,
             durationSource: 'user', // 补录时长由用户填写/估算，非系统计时
+            // [v9.45.0] 时限四字段（补录未填时刻 / 消费类 → onTime=null，行为与升级前一致）
+            onTime: backdateSettled ? backdateSettled.onTime : null,
+            deadlineSnapshot: backdateSettled ? backdateSettled.deadlineSnapshot : null,
+            paidBase: backdateSettled ? backdateSettled.paidBase : null,
+            paidHabit: 0,
             clientId: clientId // [v7.37.5] 添加设备标识，使Watch去重生效
         });
         
@@ -8113,6 +8930,9 @@ function rebuildHabitStreak(task) {
 
         const periodData = periods.get(periodKey);
 
+        // [v9.45.0] 超时完成：该周期保留在 periods 中（使其成为未达标周期 → 连胜归零），但不计完成次数
+        if (tx.onTime === false) continue;
+
         // [v9.37.2] 只有「达标」的这一次才计入周期完成次数（不达标不计）
         //   ① 新数据：交易上已落 targetMet 标记 → 直接采用（最准确，含倒计时 achieved 的情况）
         //   ② 历史数据：用「实际时长 ≥ 目标时长」判定（getRawUsageSeconds 不含倍率/达标奖励）
@@ -8259,6 +9079,8 @@ function isHabitPeriodMet(task, referenceDate = new Date()) {
 
     let count = 0;
     for (const tx of periodTxs) {
+        // [v9.45.0] 超时不计入本期达标次数
+        if (tx.onTime === false) continue;
         if (needTargetMet) {
             const met = (typeof tx.targetMet === 'boolean')
                 ? tx.targetMet

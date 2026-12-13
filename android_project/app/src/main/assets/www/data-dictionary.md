@@ -52,6 +52,10 @@
 | `taskType` | string | `user`（用户任务）/ `system`（系统记录） |
 | `isSystem` | boolean | 是否为系统自动产生 |
 | `rawSeconds` | number \| null | 连续类任务的原始计时秒数 |
+| `onTime` | boolean \| null | **v9.45.0 时限判定**：`true` 按时 / `false` 超时 / `null` 无时限或无法判定（老记录、未填发生时刻的补录、消费类记录）。统计按时率时分母只含 `true` + `false` |
+| `deadlineSnapshot` | string \| null | **v9.45.0** 判定时依据的当日时限，格式 `YYYY-MM-DDTHH:mm:00`（设备本地时区）。修改任务时限不会改变历史记录的本字段 |
+| `paidBase` | number \| null | **v9.45.0** 本次实际发放的基础奖励（秒，含倍率）；超时 = 全额基础 × 50% 向下取整。未开启时限的记录可能为 `null` |
+| `paidHabit` | number \| null | **v9.45.0** 本次实际发放的习惯奖励（秒）；超时恒为 `0` |
 | `description` | string | 人类可读文案，**前缀可用于快速分类**（见第 6 节） |
 | `sleepData` | object | 仅睡眠记录存在，见 2.2 |
 | `sourceDeviceLabel` | string \| null | 产生记录的设备名（历史数据中以「 · 设备名」后缀混在任务名里） |

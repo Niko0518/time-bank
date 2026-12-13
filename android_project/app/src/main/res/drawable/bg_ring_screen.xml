@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [v9.45.0] 响铃页底色：近乎纯黑的深色渐变 + 顶部极淡冷光，贴近 iOS 闹钟的观感 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="#0B0E14"
+                android:endColor="#04050A"
+                android:startColor="#12161F" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerX="0.5"
+                android:centerY="0.12"
+                android:endColor="#00000000"
+                android:gradientRadius="560dp"
+                android:startColor="#1A2233"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>

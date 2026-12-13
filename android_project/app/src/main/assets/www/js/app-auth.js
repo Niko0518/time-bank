@@ -1120,6 +1120,11 @@ const TB_EXPORT_FIELDS = {
     'categoryAtTime': { type: 'string|null' },
     'taskType': { enum: ['user', 'system'] },
     'rawSeconds': { type: 'number|null', unit: 'seconds' },
+    // [v9.45.0] 时限：onTime=true 按时 / false 超时 / null 无时限或无法判定
+    'onTime': { type: 'boolean|null', note: '时限判定；按时率分母只含 true + false' },
+    'deadlineSnapshot': { type: 'string|null', format: 'YYYY-MM-DDTHH:mm:00', note: '判定时依据的当日时限（设备本地时区）' },
+    'paidBase': { type: 'number|null', unit: 'seconds', note: '本次实发基础奖励（超时=全额基础×50%向下取整）' },
+    'paidHabit': { type: 'number|null', unit: 'seconds', note: '本次实发习惯奖励（超时为 0）' },
     'sourceDeviceLabel': { type: 'string|null' },
     'sleepData': { type: 'object|null', note: 'sleepType=night|nap；durationMinutes 单位为【分钟】' }
 };
@@ -1416,6 +1421,7 @@ async function exportData(options) {
             napAlarmEnabled: sleepSettings.napAlarmEnabled,
             napVibrateEnabled: sleepSettings.napVibrateEnabled,
             nightAlarmMode: sleepSettings.nightAlarmMode,
+            alarmMode: sleepSettings.alarmMode,
             sleepAlarmEnabled: sleepSettings.sleepAlarmEnabled,
             autoSyncSystemAlarm: sleepSettings.autoSyncSystemAlarm,
             earnCategory: sleepSettings.earnCategory,

@@ -9,7 +9,7 @@
       Do NOT update the version number in <title> or any other place.
       The user designates the version number at the START of an update cycle.
     -->
-    <title>时间银行 - Time Bank v9.44.0</title>
+    <title>时间银行 - Time Bank v9.45.0</title>
 
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231a2744'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='20' fill='white'%3E⏳%3C/text%3E%3C/svg%3E">
     <link rel="manifest" href="manifest.json">
@@ -276,7 +276,7 @@
         <div class="header">
             <h1>时间银行</h1>
         </div>
-        <div class="version-subtitle">TimeBank v9.44.0 · Time Bot 伙伴 · 气泡对话 · 背景图生图</div>
+        <div class="version-subtitle">TimeBank v9.45.0 · 限时完成 · 按时率报告 · 应用内闹钟</div>
 
         <div class="main-container">
 
@@ -1156,7 +1156,7 @@
                     </div>
                     <!-- 入睡时间 -->
                     <div class="setting-group-title">🌙 入睡时间</div>
-                    <!-- [v9.45.2] 日期 / 时刻改成补录任务那套长按数字滚轮（复用 app-2/app-sleep 的 sdp 引擎）；
+                    <!-- [v9.44.1] 日期 / 时刻改成补录任务那套长按数字滚轮（复用 app-2/app-sleep 的 sdp 引擎）；
                          原 input 仍是唯一取值来源（隐藏），滚轮只向它们写值并派发 input/change，
                          脏标记、起床日期联动、预览、校验与落库字段全部不变。 -->
                     <div class="sleep-wheel-block">
@@ -1242,7 +1242,7 @@
                 <div class="modal-body">
                     <!-- 入睡时间 -->
                     <div class="setting-group-title">🌙 实际入睡时间</div>
-                    <!-- [v9.45.2] 同「手动添加睡眠记录」：日期 / 时刻改用长按数字滚轮；
+                    <!-- [v9.44.1] 同「手动添加睡眠记录」：日期 / 时刻改用长按数字滚轮；
                          原 input（隐藏）仍是唯一取值来源，默认值仍由 showPreciseImportModal 置空，
                          滚轮在空值上显示「—」，首次拨动才写入真实 HH:MM。 -->
                     <div class="sleep-wheel-block">
@@ -1299,7 +1299,7 @@
                         </div>
                     </div>
 
-                    <!-- [v9.45.2] 差值说明：固定占位「入睡差 / 醒来差 / 时长差」三行，
+                    <!-- [v9.44.1] 差值说明：固定占位「入睡差 / 醒来差 / 时长差」三行，
                          有数据就填、缺数据保持「—」，避免选完时间后整块出现把弹窗撑高。 -->
                     <div class="precise-import-diff" id="preciseImportDiff">
                         <div class="precise-import-diff-title">与「记录睡眠」的差值</div>
@@ -2033,7 +2033,7 @@
                     <div class="about-container" style="padding: 16px 0 8px; line-height: 1.5;">
                         <div class="about-header" style="text-align: center; margin-bottom: 20px; padding-top: 12px;">
                             <div style="font-size: 1.25rem; font-weight: 600; margin-bottom: 4px;">时间银行</div>
-                            <div style="font-size: 0.85rem; color: var(--text-color-light);">版本 v9.44.0</div>
+                            <div style="font-size: 0.85rem; color: var(--text-color-light);">版本 v9.45.0</div>
                         </div>
 
                         <div class="about-meta" style="font-size: 0.9rem; color: var(--text-color);">
@@ -2092,6 +2092,17 @@
                 <!-- 版本更新日志 -->
                 <details>
 <summary>版本更新日志</summary>
+                    <div class="version-history-item">
+                        <p><strong>版本 v9.45.0 (2026-12-11)</strong> ⏰ <b>新功能「时限」＋ 全新应用内闹钟</b></p>
+                        <ul>
+                            <li><strong>[Feat]</strong> ⏰ <b>限时完成</b>：计次获得任务可设置「几点前完成」、计时获得任务可设置「几点前开始」，到点前算「按时」，超过算「超时」。</li>
+                            <li><strong>[Feat]</strong> 🔔 <b>闹钟重做</b>：铃声改由应用自己播放，到点全屏亮起，锁屏也能直接「停止 / 稍后提醒」；睡眠闹钟可三选一（不启用 / 应用内 / 系统），切换时会自动清掉另一边残留的闹钟。</li>
+                            <li><strong>[Core]</strong> 🕒 <b>超时只拿一半基础奖励</b>：超时完成只发放基础奖励的 50%，不再发放目标加成与习惯奖励，也不计入习惯、连胜与周期额度；每日完成上限仍照常计算，避免反复刷半额奖励。</li>
+                            <li><strong>[UX]</strong> 🏷️ <b>卡片一眼看状态</b>：任务卡片会显示「9:00 前」；当天出现超时记录后，迷你卡任务名变浅灰提示超时，不再显示任何超时文字标签；按时完成后当天不再显示。</li>
+                            <li><strong>[UX]</strong> 📝 <b>补录也会判断</b>：补录时按你填写的时间判断，晚于时限会先确认「这次记为超时完成」；修改时限只影响之后的记录，历史记录不会变。</li>
+                            <li><strong>[UI]</strong> 📊 <b>报告新增按时率</b>：统计里可以直接看到按时率、超时次数和超时损失时长；导出数据也会带上时限判定结果。</li>
+                        </ul>
+                    </div>
                     <div class="version-history-item">
                         <p><strong>版本 v9.44.0 (2026-11-30)</strong> 🧩 <b>任务模型更清晰：四种基础类型 + 获得/消费归类</b></p>
                         <ul>
@@ -2921,6 +2932,7 @@
                     <div class="error-message" id="taskCategoryError"></div>
                  </div>
                  <div class="form-group hidden" id="colorSelectorContainer"> <label class="form-label">分类颜色 (自动匹配已有分类)</label> <div id="earnColorSelector" class="color-selector hidden"></div> <div id="spendColorSelector" class="color-selector hidden"></div> </div>
+
                  <div class="form-group hidden" id="fixedTimeGroup">
                     <label class="form-label" id="fixedTimeLabel">获得时间 *</label>
                     <div class="task-time-wheel" id="fixedTimeWheel">
@@ -2972,6 +2984,33 @@
                     <div class="error-message" id="bonusRewardError"></div>
                  </div>
                  
+                 <!-- [v9.45.0] 时限：位置在「获得时间」之后、「设置提醒」之前；消费类任务整块隐藏 -->
+                 <div class="form-group" id="taskDeadlineGroup">
+                    <div class="setting-item" style="padding: 0; border: none;">
+                        <div class="setting-info">
+                            <div class="setting-name">限时完成</div>
+                            <div class="setting-desc setting-desc--wrap">超时只记录，基础奖励减半，不计习惯、连胜与周期额度</div>
+                        </div>
+                        <div class="setting-controls">
+                            <label class="switch"><input type="checkbox" id="isDeadlineToggle" onchange="toggleDeadlineSettings()"><span class="slider"></span></label>
+                        </div>
+                    </div>
+                 </div>
+                 <div class="deadline-settings hidden" id="deadlineSettingsGroup">
+                    <div class="form-group">
+                        <label class="form-label">完成时限</label>
+                        <div class="task-time-wheel" id="deadlineTimeWheel">
+                            <div class="sdp-field" data-sdp-scene="taskDeadline" data-sdp-mode="time"><span class="sdp-box"><span class="sdp-num" data-sdp-unit="h" role="button" tabindex="0" aria-label="时限小时，长按滚动">09</span></span></div>
+                            <span class="task-time-unit">:</span>
+                            <div class="sdp-field" data-sdp-scene="taskDeadline" data-sdp-mode="time"><span class="sdp-box"><span class="sdp-num" data-sdp-unit="m" role="button" tabindex="0" aria-label="时限分钟，长按滚动">00</span></span></div>
+                        </div>
+                        <input type="hidden" id="deadlineTime" value="09:00">
+                        <div class="form-label-small" id="deadlineHint" style="margin-top:6px; color:var(--text-color-light);">9:00 前完成才算按时</div>
+                        <div class="form-label-small hidden" id="deadlineZeroHint" style="margin-top:4px; color:var(--color-warning);">00:00 指当天零点，通常无法按时</div>
+                        <div class="form-label-small hidden" id="deadlineEditHint" style="margin-top:4px; color:var(--text-color-light);">修改时限只影响之后的记录，已有的记录不会变。</div>
+                    </div>
+                 </div>
+
                  <div class="form-group" id="habitToggleContainer"> <div class="setting-item" style="padding: 0; border: none;"> <div class="setting-info"> <div class="setting-name" id="habitToggleTitle" style="display: flex; align-items: center; gap: 6px;"><span id="habitToggleTitleText">设置为习惯</span><button type="button" class="info-button hidden" id="quotaModeInfoButton" onclick="event.stopPropagation();showQuotaModeInfoModal()" aria-label="习惯戒除说明">?</button><button type="button" class="info-button hidden" id="habitModeInfoButton" onclick="event.stopPropagation();showHabitModeInfoModal()" aria-label="习惯养成说明">?</button></div> </div> <div class="setting-controls" style="display: flex; align-items: center; gap: 8px;"><label class="switch"> <input type="checkbox" id="isHabitToggle" onchange="toggleHabitSettings()"> <span class="slider"></span> </label></div> </div> </div>
                  <div class="habit-settings hidden" id="habitSettingsGroup"> 
                     <div class="habit-settings-title" id="habitSettingsTitle">习惯设置</div> 
@@ -3128,12 +3167,12 @@
                     <textarea id="taskNote" class="form-input auto-resize" rows="1" placeholder="可填写任务说明、限制条件"></textarea>
                 </div>
 
-                <!-- [v9.17.0] 任务卡片背景（原"自定义卡片背景"，新增 AI 生成与 PWA 上传） -->
+                <!-- [v9.44.1] 任务卡片背景：置于表单最底部，紧凑排布 -->
                 <div class="form-group" id="taskBgToggleContainer">
                     <div class="setting-item" style="padding: 0; border: none;">
                         <div class="setting-info">
                             <div class="setting-name">任务卡片背景</div>
-                            <div class="setting-desc">为任务卡片设置背景图，可上传本地图片或 AI 生成</div>
+                            <div class="setting-desc">AI 生成或上传图片</div>
                         </div>
                         <div class="setting-controls">
                             <label class="switch">
@@ -3143,20 +3182,37 @@
                         </div>
                     </div>
                 </div>
-                <div class="form-group hidden" id="taskBgInputGroup">
-                    <div class="task-bg-preview-wrap" style="position: relative; width: 100%; height: 140px; border-radius: 10px; overflow: hidden; background: var(--bg-color); border: 1px dashed var(--border-color); margin-bottom: 10px;">
-                        <div id="taskBgPreview" style="width: 100%; height: 100%; background-size: cover; background-position: center; display: none;"></div>
-                        <div id="taskBgEmpty" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-color-light); font-size: 0.9rem;">暂无背景图</div>
+                <div class="form-group hidden task-bg-compact" id="taskBgInputGroup">
+                    <div class="task-bg-grid">
+                        <div class="task-bg-preview-wrap">
+                            <div id="taskBgPreview"></div>
+                            <div id="taskBgEmpty" class="task-bg-empty">
+                                <span class="task-bg-empty-icon">🖼️</span>
+                                <span>暂无背景图</span>
+                            </div>
+                        </div>
+                        <div class="task-bg-style-col">
+                            <div class="task-bg-style-label">画风</div>
+                            <div class="task-bg-style-row" id="taskBgStyleRow" role="radiogroup" aria-label="背景图画风">
+                                <button type="button" class="task-bg-style-chip active" data-style="watercolor" role="radio" aria-checked="true" onclick="selectTaskBgStyle(this)">水彩抽象</button>
+                                <button type="button" class="task-bg-style-chip" data-style="minimal" role="radio" aria-checked="false" onclick="selectTaskBgStyle(this)">极简渐变</button>
+                                <button type="button" class="task-bg-style-chip" data-style="ink" role="radio" aria-checked="false" onclick="selectTaskBgStyle(this)">国风留白</button>
+                                <button type="button" class="task-bg-style-chip" data-style="film" role="radio" aria-checked="false" onclick="selectTaskBgStyle(this)">胶片质感</button>
+                                <button type="button" class="task-bg-style-chip" data-style="sketch" role="radio" aria-checked="false" onclick="selectTaskBgStyle(this)">手绘插画</button>
+                                <button type="button" class="task-bg-style-chip" data-style="cyber" role="radio" aria-checked="false" onclick="selectTaskBgStyle(this)">赛博霓虹</button>
+                            </div>
+                            <div class="task-bg-status" id="taskBgStatus"></div>
+                        </div>
+                        <div class="task-bg-actions">
+                            <button type="button" class="btn btn-primary task-bg-action task-bg-action-primary" id="taskBgAiBtn" title="AI 生成任务背景图" onclick="generateTaskBackgroundImage()">AI 生成</button>
+                            <button type="button" class="btn btn-secondary task-bg-action" id="taskBgPickBtn" title="从相册选择图片" onclick="pickTaskBackgroundImage()">上传</button>
+                            <button type="button" class="btn task-bg-action task-bg-action-danger" id="taskBgRemoveBtn" title="删除背景图" onclick="removeTaskBackgroundImage()" disabled>删除</button>
+                        </div>
                     </div>
                     <input type="hidden" id="taskBackgroundImage">
                     <!-- [v9.17.0] PWA/Web 端：隐藏的 file input，由 pickTaskBackgroundImage() fallback 触发 -->
                     <input type="file" id="taskBgFileInput" accept="image/*" hidden onchange="onTaskBgFileSelected(event)">
-                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                        <button type="button" class="btn btn-secondary" style="flex: 1; min-width: 100px;" id="taskBgPickBtn" onclick="pickTaskBackgroundImage()">📷 上传图片</button>
-                        <button type="button" class="btn btn-primary" style="flex: 1; min-width: 100px;" id="taskBgAiBtn" onclick="generateTaskBackgroundImage()">✨ AI 生成</button>
-                        <button type="button" class="btn btn-danger" style="flex: 1; min-width: 100px;" id="taskBgRemoveBtn" onclick="removeTaskBackgroundImage()" disabled>🗑️ 删除</button>
-                    </div>
-                    <div class="form-label-small" style="margin-top:6px; color:var(--text-color-light);">AI 生成由 MiniMax 提供（首次约 5-15 秒）；上传图片将自动压缩至 512px。</div>
+                    <div class="form-label-small task-bg-hint">云开发 Hy-Image 3.5 · 约 20-30 秒 · 生成中可离开</div>
                 </div>
 
                  <div class="form-buttons"> 

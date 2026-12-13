@@ -8,9 +8,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.media.AudioAttributes;
-import android.media.RingtoneManager;
-import android.net.Uri;
 import android.os.Build;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -28,11 +25,9 @@ public class AlarmReceiver extends BroadcastReceiver {
         String action = intent.getAction();
         android.util.Log.d("TimeBank", "AlarmReceiver received action: " + action);
         boolean isAlarmTrigger = action != null && action.startsWith("com.jianglicheng.timebank.ALARM_TRIGGER");
-        
-        // [v7.9.3] 使用 startsWith 匹配所有闹钟 action (ALARM_TRIGGER, ALARM_TRIGGER_1, ALARM_TRIGGER_2 等)
-        if (action != null && (isAlarmTrigger ||
-                action.equals("com.jianglicheng.timebank.SHOW_NOTIFICATION"))) {
 
+        // [v7.9.3] 使用 startsWith 匹配所有闹钟 action (ALARM_TRIGGER, ALARM_TRIGGER_1, ALARM_TRIGGER_2 等)
+        if (action != null && isAlarmTrigger) {
             String title = intent.getStringExtra("title");
             String message = intent.getStringExtra("message");
             int alarmId = intent.getIntExtra("alarmId", 0);
@@ -40,21 +35,26 @@ public class AlarmReceiver extends BroadcastReceiver {
             // [v9.42.x-sync] 睡眠类闹钟只允许在发起端本机发声。
             // 非发起端（本机 sleepState.remoteAdopted=true）即便 AlarmManager 里还留有旧构建排定的
             // PendingIntent，也在触发点直接丢弃 —— 铃声、振动、通知一律不出现。
-            if (isAlarmTrigger && (alarmId == ALARM_ID_NAP || alarmId == ALARM_ID_SLEEP) && isRemoteAdoptedSleep(context)) {
+            if ((alarmId == ALARM_ID_NAP || alarmId == ALARM_ID_SLEEP) && isRemoteAdoptedSleep(context)) {
                 android.util.Log.d("TimeBank", "[Sleep] 非发起端忽略睡眠闹钟 id=" + alarmId);
                 return;
             }
-            
-            android.util.Log.d("TimeBank", "Showing alarm notification: " + title + " (alarmId=" + alarmId + ")");
 
-            // [v7.19.0] 所有闹钟触发统一使用最大强度提醒
-            boolean highPriority = isAlarmTrigger;
-            showNotification(context, title, message, alarmId, highPriority);
-            
-            // [v7.19.0] 高强度提醒统一额外振动
-            if (highPriority) {
-                vibrateDevice(context);
-            }
+            android.util.Log.d("TimeBank", "Ring alarm: " + title + " (alarmId=" + alarmId + ")");
+
+            // [v9.45.0] 应用内闹钟：铃声由本进程自己播放（唯一发声源），通知静音只做展示。
+            // 不再走「系统通知渠道声音」——那条路没法停止、还会叠音。
+            AlarmRingService.start(context, title, message, alarmId);
+
+            // 高强度提醒统一额外振动（一次性，不循环）
+            vibrateDevice(context);
+            return;
+        }
+
+        if (action != null && action.equals("com.jianglicheng.timebank.SHOW_NOTIFICATION")) {
+            String title = intent.getStringExtra("title");
+            String message = intent.getStringExtra("message");
+            showNotification(context, title, message);
         }
     }
 
@@ -81,7 +81,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             } else {
                 vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
             }
-            
+
             if (vibrator != null && vibrator.hasVibrator()) {
                 // 振动模式: 等待100ms, 振动300ms, 等待200ms, 振动300ms, 等待200ms, 振动500ms
                 long[] pattern = {100, 300, 200, 300, 200, 500};
@@ -96,40 +96,20 @@ public class AlarmReceiver extends BroadcastReceiver {
         }
     }
 
-    private void showNotification(Context context, String title, String message, int alarmId, boolean highPriority) {
+    /**
+     * [v9.45.0] 普通通知（任务/系统/提醒文案）：只做展示，沿用 task_channel。
+     * 闹钟已经不走这里，所以这里不再需要任何"高强度闹钟渠道"逻辑。
+     */
+    private void showNotification(Context context, String title, String message) {
         NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        
-        // [v7.19.0] 闹钟触发统一走高强度闹钟通道
-        // [批次5] 高优渠道换 ID v2：渠道建好后再授权勿扰不会追溯生效，必须换 ID 重建（旧渠道在下方删除）
-        String channelId = highPriority ? "tb_max_alarm_channel_v2" : "task_channel";
-        String channelName = highPriority ? "Time Bank 强提醒闹钟" : "任务通知";
+        String channelId = "task_channel";
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            int importance = highPriority ? NotificationManager.IMPORTANCE_HIGH : NotificationManager.IMPORTANCE_DEFAULT;
-            NotificationChannel channel = new NotificationChannel(channelId, channelName, importance);
-            
-            if (highPriority) {
-                // 高优先级通道：启用振动和声音
-                channel.enableVibration(true);
-                channel.setVibrationPattern(new long[]{100, 300, 200, 300, 200, 500});
-                Uri alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-                if (alarmSound == null) {
-                    alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-                }
-                AudioAttributes audioAttributes = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build();
-                channel.setSound(alarmSound, audioAttributes);
-                channel.setBypassDnd(true); // 绕过勿扰模式
-            }
-            
+            NotificationChannel channel = new NotificationChannel(channelId, "任务通知", NotificationManager.IMPORTANCE_DEFAULT);
             notificationManager.createNotificationChannel(channel);
 
-            // [批次5] 旧渠道 tb_max_alarm_channel 废弃：其勿扰豁免无法追溯生效，删除避免残留重复渠道
-            if (highPriority) {
-                try { notificationManager.deleteNotificationChannel("tb_max_alarm_channel"); } catch (Exception ignored) {}
-            }
+            // 旧的高优闹钟渠道（系统铃声发声）已废弃：顺手删除，避免残留渠道继续响
+            try { notificationManager.deleteNotificationChannel("tb_max_alarm_channel"); } catch (Exception ignored) { }
         }
 
         Intent appIntent = new Intent(context, MainActivity.class);
@@ -140,7 +120,7 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= PendingIntent.FLAG_IMMUTABLE;
         }
-        PendingIntent pendingIntent = PendingIntent.getActivity(context, alarmId, appIntent, flags);
+        PendingIntent pendingIntent = PendingIntent.getActivity(context, 0, appIntent, flags);
 
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -153,27 +133,9 @@ public class AlarmReceiver extends BroadcastReceiver {
                 .setContentText(message)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentIntent(pendingIntent)
+                .setOnlyAlertOnce(true)
                 .setAutoCancel(true);
-        
-        // [v7.9.3] 高优先级通知额外设置
-        if (highPriority) {
-            builder.setPriority(Notification.PRIORITY_MAX);
-            builder.setDefaults(Notification.DEFAULT_ALL);
-            builder.setVibrate(new long[]{100, 300, 200, 300, 200, 500});
-            Uri alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-            if (alarmSound == null) {
-                alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-            }
-            builder.setSound(alarmSound);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                builder.setCategory(Notification.CATEGORY_ALARM);
-                builder.setVisibility(Notification.VISIBILITY_PUBLIC);
-            }
-            // 使用固定 ID 以便可以更新/取消
-            int notifyId = alarmId > 0 ? alarmId : (int) System.currentTimeMillis();
-            notificationManager.notify(notifyId, builder.build());
-        } else {
-            notificationManager.notify((int)System.currentTimeMillis(), builder.build());
-        }
+
+        notificationManager.notify(90000 + (int) (System.currentTimeMillis() % 10000), builder.build());
     }
 }

@@ -162,6 +162,7 @@ function __buildSleepCloudSettingsSnapshot() {
         napAlarmEnabled: sleepSettings.napAlarmEnabled,
         napVibrateEnabled: sleepSettings.napVibrateEnabled,
         nightAlarmMode: sleepSettings.nightAlarmMode,
+        alarmMode: sleepSettings.alarmMode,
         sleepAlarmEnabled: sleepSettings.sleepAlarmEnabled,
         autoSyncSystemAlarm: sleepSettings.autoSyncSystemAlarm,
         earnCategory: sleepSettings.earnCategory,
@@ -672,6 +673,20 @@ async function pullSleepProfileFromCloud(source = 'reconcile') {
 // [v9.38.2] 已删除 getLatestDeviceState()：它是 v9.8.0「deviceSleepState → sleepStateShared」
 // 一次性迁移的专用辅助函数，迁移删除后全库 0 引用。
 
+// [v9.45.0] 闹钟模式唯一入口：应用内 / 系统 / 不启用（三选一，互斥）
+// 旧数据迁移：sleepAlarmEnabled === false → off；其余一律归到「应用内」
+// （旧版本 autoSyncSystemAlarm 默认 true，若照搬会让所有老用户继续走"系统闹钟 + 通知响铃"的老链路）
+function __normalizeSleepAlarmMode() {
+    let mode = sleepSettings.alarmMode;
+    if (mode !== 'inapp' && mode !== 'system' && mode !== 'off') {
+        mode = sleepSettings.sleepAlarmEnabled === false ? 'off' : 'inapp';
+    }
+    sleepSettings.alarmMode = mode;
+    sleepSettings.sleepAlarmEnabled = mode !== 'off';
+    sleepSettings.autoSyncSystemAlarm = mode === 'system';
+    return mode;
+}
+
 // 初始化睡眠设置
 function initSleepSettings() {
     // [v7.11.2] 调试日志
@@ -829,6 +844,9 @@ function initSleepSettings() {
     } else {
         console.log('[initSleepSettings] 未登录或无profileData，使用本地');
     }
+
+    // [v9.45.0] 闹钟模式归一（本地/云端/旧字段都加载完之后执行，结果写回两条旧字段）
+    try { __normalizeSleepAlarmMode(); } catch (e) { console.warn('[Sleep] 闹钟模式归一失败:', e?.message || e); }
 
     // [v9.42.x-sync] 设置字段同步基线（修 E）
     // 云端已有设置 → 以"当前（已与云端合并的）完整快照"为基线，之后只上传差异；
@@ -1311,7 +1329,13 @@ const __SLEEP_WHEEL_CTX = {
         __sleepWheelNotify(el);
         __sleepWheelPaint();
     },
-    paint() { __sleepWheelPaint(); }
+    paint() { __sleepWheelPaint(); },
+    // [v9.45.x] 点按入口：数字菜单；年月日按各自单位命名
+    tapPick(mode, scene, unit) {
+        const dateCfg = __SLEEP_WHEEL_DATE[scene];
+        if (dateCfg) return { label: dateCfg.part === 'y' ? '年' : (dateCfg.part === 'm' ? '月' : '日') };
+        return { label: unit === 'h' ? '小时' : '分钟' };
+    }
 };
 
 // 打开弹窗时登记上下文并绑定长按手势（只在这两个弹窗打开期间生效）
@@ -1319,7 +1343,7 @@ function __sleepWheelInstall(modalId) {
     if (typeof __sdpUseContext !== 'function') return;
     __sdpUseContext(__SLEEP_WHEEL_CTX);
     const host = document.getElementById(modalId);
-    if (host && typeof __sdpBindDigits === 'function') __sdpBindDigits(host);
+    if (host && typeof __sdpBindDigits === 'function') __sdpBindDigits(host, __SLEEP_WHEEL_CTX);
     __sleepWheelPaint();
 }
 function __sleepWheelRelease() {
@@ -3391,6 +3415,8 @@ function startUnifiedSleep() {
 let sleepCountdownAlarmEnabled = true; // [v7.19.0] 本次是否启用闹钟（默认跟随全局）
 let sleepCountdownSkipAlarm = false;  // [v7.16.0] 本次跳过闹钟
 let sleepCountdownSyncSystemAlarm = true; // [v7.19.0] 本次是否同步到系统时钟闹钟
+// [v9.45.0] 本次会话的闹钟模式（inapp / system / off），所有排闹钟分支都以它为准
+let sleepCountdownAlarmMode = 'inapp';
 let sleepCountdownAlarmPrepared = false; // [v7.19.0] 本次会话是否已提前创建过 App 闹钟
 let sleepCountdownSystemSyncState = { ok: false, message: '未同步', triggerAt: 0, lastLabel: '', detailResult: null, phase: 'sync' };
 let sleepCountdownSession = null;
@@ -3443,9 +3469,10 @@ function initSleepCountdownSession() {
         nightDurationMinutesPart: nightTotal % 60,
         nightTimeValue: __sleepMinToHM(bedMin + nightTotal)
     };
-    sleepCountdownAlarmEnabled = sleepSettings.sleepAlarmEnabled !== false;
+    sleepCountdownAlarmMode = __normalizeSleepAlarmMode();
+    sleepCountdownAlarmEnabled = sleepCountdownAlarmMode !== 'off';
     sleepCountdownSkipAlarm = false;
-    sleepCountdownSyncSystemAlarm = sleepSettings.autoSyncSystemAlarm !== false;
+    sleepCountdownSyncSystemAlarm = sleepCountdownAlarmMode === 'system';
     sleepCountdownAlarmPrepared = false;
     sleepCountdownSystemSyncState = { ok: false, message: '未同步', triggerAt: 0, lastLabel: '', detailResult: null, phase: 'sync' };
 }
@@ -3468,7 +3495,7 @@ function getSleepAlarmPlan(baseTimeMs = Date.now()) {
     let body = '';
     let alarmId = 0;
 
-    if (!sleepCountdownAlarmEnabled) {
+    if (sleepCountdownAlarmMode === 'off') {
         return { selectedType, triggerAt: 0, title, body, alarmId, disabled: true, reason: 'alarm_disabled' };
     }
 
@@ -3525,6 +3552,15 @@ function updateSleepSystemSyncStatus(ok, message, triggerAt = 0, extra = null) {
         detailResult: extra?.detailResult || null,
         phase: extra?.phase || 'sync'
     };
+    // [v9.45.0] 同步成功 → 记下"本应用已排进系统时钟的闹钟"；取消成功 → 清除记录。
+    //   切换闹钟模式时据此判断是否真的存在需要清理的系统闹钟。
+    if (sleepCountdownSystemSyncState.ok) {
+        if (sleepCountdownSystemSyncState.phase === 'cancel') {
+            __clearSystemAlarmScheduled();
+        } else if (sleepCountdownSystemSyncState.triggerAt > 0) {
+            __markSystemAlarmScheduled(sleepCountdownSystemSyncState.triggerAt, sleepCountdownSystemSyncState.lastLabel);
+        }
+    }
     const statusEl = document.getElementById('sleepSystemSyncStatus');
     if (statusEl) {
         statusEl.textContent = sleepCountdownSystemSyncState.message;
@@ -3646,7 +3682,9 @@ function trySyncSystemAlarmFromCountdown(source = 'manual', planBaseTimeMs = Dat
         const label = `${labelPrefix} Time Bank ${plan.selectedType === 'nap' ? '小睡' : '起床'}提醒`;
 
         if (window.Android?.syncSystemAlarmWithResult) {
-            const raw = window.Android.syncSystemAlarmWithResult(plan.triggerAt, label, true);
+            // [v9.45.0] 不再允许「带 UI 兜底」：静默创建失败就回报失败状态（详情弹窗可手动去设置），
+            //   避免任何自动跳转系统时钟页面的行为。
+            const raw = window.Android.syncSystemAlarmWithResult(plan.triggerAt, label, false);
             let result = null;
             try { result = raw ? JSON.parse(raw) : null; } catch (e) {}
             if (result?.success) {
@@ -3699,14 +3737,16 @@ function prepareSleepAlarmFromCountdown(source = 'confirm') {
         : Date.now();
     const plan = getSleepAlarmPlan(baseTime);
 
-    if (sleepCountdownAlarmEnabled && !sleepCountdownSkipAlarm && !plan.disabled && plan.triggerAt > Date.now() && window.Android?.scheduleAlarmWithId) {
+    // [v9.45.0] 应用内模式才排 App 闹钟（铃声由原生 AlarmRingService 自己播）
+    if (sleepCountdownAlarmMode === 'inapp' && !sleepCountdownSkipAlarm && !plan.disabled && plan.triggerAt > Date.now() && window.Android?.scheduleAlarmWithId) {
         const delayMs = plan.triggerAt - Date.now();
         window.Android.scheduleAlarmWithId(plan.alarmId, plan.title, plan.body, delayMs);
         sleepCountdownAlarmPrepared = true;
         console.log('[Sleep] Alarm prepared before countdown end:', source, plan);
     }
 
-    if (sleepCountdownSyncSystemAlarm && sleepCountdownAlarmEnabled && !sleepCountdownSkipAlarm) {
+    // [v9.45.0] 系统模式才同步系统时钟（与「应用内」互斥）
+    if (sleepCountdownAlarmMode === 'system' && !sleepCountdownSkipAlarm) {
         trySyncSystemAlarmFromCountdown(`prepare-${source}`, baseTime);
     }
 }
@@ -3753,47 +3793,84 @@ function tryCancelSystemAlarmFromCountdown(source = 'cancel-countdown') {
     }
 }
 
-function onSleepSystemAlarmToggle(checked) {
-    sleepCountdownSyncSystemAlarm = !!checked;
-    sleepSettings.autoSyncSystemAlarm = sleepCountdownSyncSystemAlarm;
-    saveSleepSettings();
-
-    if (!sleepCountdownSyncSystemAlarm && sleepCountdownSystemSyncState?.ok && sleepCountdownSystemSyncState?.triggerAt) {
-        tryCancelSystemAlarmFromCountdown('sync-toggle-off');
+// [v9.45.0] 闹钟模式切换（应用内 / 系统 / 不启用，三选一互斥）
+// 切换时必须把"另一条路径"的残留清干净：待触发的闹钟、正在响的铃声、通知、系统时钟闹钟。
+function __cancelInAppSleepAlarms(reason) {
+    try {
+        if (window.Android?.cancelAlarmWithId) {
+            window.Android.cancelAlarmWithId(ALARM_ID_NAP);   // 内部同时停铃声 + 撤通知
+            window.Android.cancelAlarmWithId(ALARM_ID_SLEEP);
+        } else {
+            window.Android?.stopAlarmRing?.(0);
+        }
+    } catch (e) {
+        console.warn('[Sleep] 清理应用内闹钟失败:', reason, e?.message || e);
     }
+    sleepCountdownAlarmPrepared = false;
+}
 
-    // [fix] 不再重建面板：重建会让 checkbox 以最终状态重新创建，滑动过渡直接消失（瞬跳根因）。
-    // 只需就地刷新状态 pill，类名/结构不变，checkbox 自身完成 42×24、18px 行程的 0.18s 过渡。
+function __dismissSystemAlarmsQuiet(reason) {
+    // [v9.45.0] 只有确实排过系统闹钟才发取消 intent：
+    //   ACTION_DISMISS_ALARM 在部分机型（实测 Honor 时钟）会直接弹出时钟页面，
+    //   没有闹钟可清时调用它 = 切换选项就跳转。这里以同步成功时写下的记录为准。
+    const scheduled = __readScheduledSystemAlarm();
+    if (scheduled) {
+        try { window.Android?.dismissAllSystemAlarms?.(); } catch (e) {
+            console.warn('[Sleep] 清理系统闹钟失败:', reason, e?.message || e);
+        }
+        __clearSystemAlarmScheduled();
+    }
+    sleepCountdownSystemSyncState = { ok: false, message: '未同步', triggerAt: 0, lastLabel: '', detailResult: null, phase: 'sync' };
     __paintSleepSystemSyncStatus();
 }
 
-function onSleepAlarmEnabledToggle(checked) {
-    // 启用闹钟为持久偏好：写入 sleepSettings（随云端设置同步），下次打开弹窗沿用上次选择；
-    // 是否真正排闹钟仍由每次「开始睡眠」时的会话值决定，不影响历史记录与结算。
-    sleepCountdownAlarmEnabled = !!checked;
-    sleepSettings.sleepAlarmEnabled = sleepCountdownAlarmEnabled;
+// [v9.45.0] 系统闹钟排程记录（localStorage 持久化，跨会话判断是否需要清理）
+const SLEEP_SYS_ALARM_KEY = 'tb_sleep_system_alarm';
+function __readScheduledSystemAlarm() {
+    try { return JSON.parse(localStorage.getItem(SLEEP_SYS_ALARM_KEY) || 'null'); } catch (e) { return null; }
+}
+function __markSystemAlarmScheduled(triggerAt, label) {
+    try { localStorage.setItem(SLEEP_SYS_ALARM_KEY, JSON.stringify({ triggerAt, label: label || '' })); } catch (e) {}
+}
+function __clearSystemAlarmScheduled() {
+    try { localStorage.removeItem(SLEEP_SYS_ALARM_KEY); } catch (e) {}
+}
+
+function onSleepAlarmModeSelect(mode) {
+    if (mode !== 'inapp' && mode !== 'system' && mode !== 'off') return;
+    if (mode === 'system' && !(isSystemAlarmSyncSupported() && window.Android?.canSetSystemAlarm && window.Android.canSetSystemAlarm())) {
+        showAlert('当前设备不支持系统时钟闹钟，请选择「应用内」。');
+        return;
+    }
+
+    sleepCountdownAlarmMode = mode;
+    sleepSettings.alarmMode = mode;
+    sleepSettings.sleepAlarmEnabled = mode !== 'off';
+    sleepSettings.autoSyncSystemAlarm = mode === 'system';
     saveSleepSettings();
 
-    if (!sleepCountdownAlarmEnabled && sleepCountdownSystemSyncState?.ok && sleepCountdownSystemSyncState?.triggerAt) {
-        tryCancelSystemAlarmFromCountdown('master-off');
-    }
+    sleepCountdownAlarmEnabled = mode !== 'off';
+    sleepCountdownSyncSystemAlarm = mode === 'system';
 
-    // 系统闹钟组随启用状态就地显隐（不重建 DOM，保留展开/收起过渡；关闭时不占位）
-    document.querySelectorAll('#sleepAlarmInfoSection .sleep-alarm-head-right').forEach(el => {
-        el.style.display = sleepCountdownAlarmEnabled ? '' : 'none';
-    });
+    // 互斥清理：离开哪条路径，就清哪条路径的残留
+    if (mode !== 'inapp') __cancelInAppSleepAlarms('mode-switch');
+    if (mode !== 'system') __dismissSystemAlarmsQuiet('mode-switch');
 
-    // 轻量展开/收起：不重建 DOM，只切换 .is-open 触发 CSS 过渡
-    if (!__toggleSleepAlarmExpand(sleepCountdownAlarmEnabled)) {
-        refreshSleepAlarmInfoPanel(false);
-    }
+    // [v9.45.0] 切换选项只保存选择 + 更新 UI/互斥状态，不在此处同步系统闹钟：
+    //   同步会拉起系统时钟页面（skip_ui 失败时会带 UI 兜底），切换瞬间跳走属于异常体验。
+    //   系统闹钟只在真正开始睡眠/确认提醒时由 prepareSleepAlarmFromCountdown 设置。
+    refreshSleepAlarmInfoPanel(false);
 }
 
 function onSleepSkipAlarmToggle(checked) {
     sleepCountdownSkipAlarm = !!checked;
 
-    if (sleepCountdownSkipAlarm && sleepCountdownSystemSyncState?.ok && sleepCountdownSystemSyncState?.triggerAt) {
-        tryCancelSystemAlarmFromCountdown('session-skip-on');
+    if (sleepCountdownSkipAlarm) {
+        if (sleepCountdownAlarmMode === 'system') {
+            tryCancelSystemAlarmFromCountdown('session-skip-on');
+        } else {
+            __cancelInAppSleepAlarms('session-skip-on');
+        }
     }
 
     refreshSleepAlarmInfoPanel(false);
@@ -3935,8 +4012,6 @@ function buildAlarmInfoHtml() {
     const plan = getSleepAlarmPlan(Date.now());
     const selectedType = plan.selectedType;
     const supportsSystemSync = isSystemAlarmSyncSupported() && window.Android?.canSetSystemAlarm && window.Android.canSetSystemAlarm();
-    const alarmEnabledChecked = sleepCountdownAlarmEnabled;
-    const systemSyncChecked = sleepCountdownSyncSystemAlarm;
     const systemSyncShortStatus = __sleepSystemSyncStatusText();
 
     const modeBtns = `
@@ -3946,30 +4021,33 @@ function buildAlarmInfoHtml() {
         </div>
     `;
 
-    // 闹钟区：
-    //   ① 「启用闹钟」+ 开关贴左成组；「设置系统闹钟」+ 开关同行右对齐（启用时才渲染）；
-    //   ② 「设置系统闹钟」只在启用闹钟后出现，关闭时不进 DOM、不留空位，行高由「启用闹钟」撑住；
+    // 闹钟区（[v9.45.0] 三选一互斥）：
+    //   ① 顶部一行：「闹钟」+ 不启用 / 应用内 / 系统；系统不可用时置灰不可点；
+    //   ② 只要不是「不启用」就展开时间/时长配置；
     //   ③ 展开/收起只切换 .is-open，由 CSS grid-template-rows 过渡 + 内容 opacity/translateY 完成，
     //      不重建 DOM、不逐帧改高度（见 __toggleSleepAlarmExpand）；
     //   ④ 小睡/夜间共用同一个生成器，改一处两支同时生效。
     //   ⑤ [sleep-two-row] 时间、时长两行常显并双向联动；时间行已展示具体时刻，不再单列「预计」。
 
-    // 统一开关渲染（纯 CSS 开关，沿用 .sleep-alarm-toggle 令牌配色）
-    const switchHtml = (checked, disabled, onchange, ariaLabel) => `
-        <span class="sleep-alarm-toggle">
-            <input type="checkbox" aria-label="${ariaLabel}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} onchange="${onchange}">
-            <span class="sleep-alarm-toggle-track"></span>
-        </span>`;
-
-    // 系统闹钟开关：与「启用闹钟」同一行、右对齐；关闭时整体不参与渲染（display:none，不占位）
-    const systemHeadHtml = () => `
-            <div class="sleep-alarm-head-right"${alarmEnabledChecked ? '' : ' style="display:none;"'}>
-                <label class="sleep-alarm-switch${supportsSystemSync ? '' : ' is-disabled'}">
-                    <span class="sleep-alarm-switch-text">设置系统闹钟</span>
-                    ${switchHtml(systemSyncChecked, !supportsSystemSync, 'onSleepSystemAlarmToggle(this.checked)', '设置系统闹钟')}
-                </label>
-                <span class="sleep-alarm-status${systemSyncShortStatus === '已同步' ? ' ok' : (systemSyncShortStatus === '失败' ? ' fail' : '')}"${systemSyncShortStatus ? '' : ' style="display:none;"'}>${systemSyncShortStatus}</span>
-            </div>`;
+    // [v9.45.0] 闹钟三选一（互斥）：不启用 / 应用内 / 系统。系统不可用时置灰且不可点。
+    const alarmMode = (sleepCountdownAlarmMode === 'system' || sleepCountdownAlarmMode === 'off')
+        ? sleepCountdownAlarmMode
+        : 'inapp';
+    const alarmEnabledChecked = alarmMode !== 'off';
+    const segBtn = (value, text, disabled) => `
+        <button type="button"
+            class="sleep-alarm-seg-btn${alarmMode === value ? ' active' : ''}${disabled ? ' is-disabled' : ''}"
+            ${disabled ? 'disabled' : ''}
+            onclick="onSleepAlarmModeSelect('${value}')">${text}</button>`;
+    // [sleep-two-row] 三选一滑块跟随「闹钟」标题独立成行：紧贴标题下方，
+    //   宽度 / 左右边距 / 圆角 / 分段样式与上方「本次睡眠模式」滑块一致，视觉上构成对应的两行。
+    const alarmModeSegHtml = `
+        <div class="sleep-alarm-mode-seg" role="group" aria-label="闹钟模式">
+            ${segBtn('off', '不启用', false)}
+            ${segBtn('inapp', '应用内', false)}
+            ${segBtn('system', '系统', !supportsSystemSync)}
+        </div>`;
+    const alarmStatusHtml = `<span class="sleep-alarm-status${systemSyncShortStatus === '已同步' ? ' ok' : (systemSyncShortStatus === '失败' ? ' fail' : '')}"${systemSyncShortStatus ? '' : ' style="display:none;"'}>${systemSyncShortStatus}</span>`;
 
     const buildAlarmPanel = (kind) => {
         const isNap = kind === 'nap';
@@ -3994,12 +4072,10 @@ function buildAlarmInfoHtml() {
         return `
         <div class="sleep-alarm-panel" style="${selectedType === kind ? '' : 'display:none;'}">
             <div class="sleep-alarm-head">
-                <div class="sleep-alarm-head-group">
-                    <span class="sleep-alarm-mode-label">启用闹钟</span>
-                    ${switchHtml(alarmEnabledChecked, false, 'onSleepAlarmEnabledToggle(this.checked)', '启用闹钟')}
-                </div>
-                ${systemHeadHtml()}
+                <span class="sleep-alarm-mode-label">闹钟</span>
+                ${alarmStatusHtml}
             </div>
+            ${alarmModeSegHtml}
             <div class="sleep-alarm-expand${alarmEnabledChecked ? ' is-open' : ''}" aria-hidden="${alarmEnabledChecked ? 'false' : 'true'}">
                 <div class="sleep-alarm-expand-inner">
                     <div class="sleep-alarm-config">
@@ -4039,8 +4115,8 @@ function refreshSleepAlarmInfoPanel(autoSync = false) {
     if (!host) return;
     __sdpAbort();                       // 面板整体重建前，先安全掐断可能正在进行的数字展开
     host.innerHTML = buildAlarmInfoHtml();
-    __sdpBindDigits(host);              // 重建后重新绑定长按（DOM 已被替换）
-    if (autoSync && sleepCountdownAlarmEnabled && sleepCountdownSyncSystemAlarm && !sleepCountdownSkipAlarm) {
+    __sdpBindDigits(host, __SLEEP_COUNTDOWN_WHEEL_CTX);   // 重建后重新绑定（携带显式上下文，点按可开数字菜单）
+    if (autoSync && sleepCountdownAlarmMode === 'system' && !sleepCountdownSkipAlarm) {
         trySyncSystemAlarmFromCountdown('auto-refresh');
     }
 }
@@ -4049,24 +4125,7 @@ function refreshSleepAlarmInfoPanel(autoSync = false) {
 //   不再重建 DOM、也不逐帧改卡片高度——只切换 .is-open，让 grid-template-rows 0fr↔1fr 过渡；
 //   内容只做 opacity / translateY（合成层），过渡期间临时关掉该弹窗的 backdrop-filter，
 //   避免每帧重新模糊整块毛玻璃。其它弹窗与卡片不受影响。
-let __sleepAlarmExpandTimer = 0;
-function __toggleSleepAlarmExpand(enabled) {
-    const host = document.getElementById('sleepAlarmInfoSection');
-    if (!host) return false;
-    const expands = host.querySelectorAll('.sleep-alarm-expand');
-    if (!expands.length) return false;
-    const card = host.closest('.modal-content');
-    if (card) {
-        card.classList.add('is-alarm-animating');
-        clearTimeout(__sleepAlarmExpandTimer);
-        __sleepAlarmExpandTimer = setTimeout(() => card.classList.remove('is-alarm-animating'), 240);
-    }
-    expands.forEach(el => {
-        el.classList.toggle('is-open', !!enabled);
-        el.setAttribute('aria-hidden', enabled ? 'false' : 'true');
-    });
-    return true;
-}
+// [v9.45.0] 原 onSleepAlarmEnabledToggle 已由「闹钟三选一」取代，随之删除（面板整块重建即可）。
 
 function showSleepCountdownModal() {
     let modal = document.getElementById('sleepCountdownModal');
@@ -4184,17 +4243,18 @@ function startSleepRecording() {
     const plan = getSleepAlarmPlan(sleepState.sleepStartTime || Date.now());
     console.log('[Sleep] Alarm plan at recording:', plan);
 
-    if (!sleepCountdownAlarmPrepared && sleepCountdownAlarmEnabled && !sleepCountdownSkipAlarm && !plan.disabled && plan.triggerAt > Date.now() && window.Android?.scheduleAlarmWithId) {
+    if (!sleepCountdownAlarmPrepared && sleepCountdownAlarmMode === 'inapp' && !sleepCountdownSkipAlarm && !plan.disabled && plan.triggerAt > Date.now() && window.Android?.scheduleAlarmWithId) {
         const delayMs = plan.triggerAt - Date.now();
         window.Android.scheduleAlarmWithId(plan.alarmId, plan.title, plan.body, delayMs);
         console.log('[Sleep] Alarm scheduled:', plan.selectedType, 'delay(min)=', Math.round(delayMs / 60000));
+    } else if (sleepCountdownAlarmMode === 'off' && !sleepCountdownSkipAlarm && !plan.disabled) {
+        console.log('[Sleep] Alarm mode=off, skip scheduling');
+    }
 
-        // [v7.19.0] 若前台预同步未成功，入睡时再尝试一次系统同步（兜底）
-        if (sleepCountdownSyncSystemAlarm && (!sleepCountdownSystemSyncState.ok || !sleepCountdownSystemSyncState.triggerAt)) {
-            trySyncSystemAlarmFromCountdown('recording-fallback');
-        }
-    } else if (sleepCountdownAlarmEnabled && !sleepCountdownSkipAlarm && !plan.disabled && plan.triggerAt <= Date.now()) {
-        console.warn('[Sleep] Alarm trigger time is in the past, skip scheduling:', plan.triggerAt);
+    // [v9.45.0] 系统模式：前台没同步成功时，入睡这一刻再补一次
+    if (sleepCountdownAlarmMode === 'system' && !sleepCountdownSkipAlarm
+        && (!sleepCountdownSystemSyncState.ok || !sleepCountdownSystemSyncState.triggerAt)) {
+        trySyncSystemAlarmFromCountdown('recording-fallback');
     }
 
     // 重置本次会话配置，防止影响下次入睡
@@ -6053,7 +6113,7 @@ let __sdpCur = null;
 let __sdpRaf = 0;
 let __sdpTap = null;   // 轻点唤起后的按下信息（区分点击与拖动）
 let __sdpIdleTimer = 0; // 轻点展开后的闲置取消计时
-// [v9.44.1] 点按数字网格（仅上下文声明 tapPick 的场景；长按滚轮路径不受影响）
+// [v9.44.1] 数字菜单（点按触发；仅上下文声明 tapPick 的场景；长按数字滚轮路径不受影响）
 let __sdpGridEl = null;
 let __sdpGridScroll = null;
 let __sdpGridState = null;     // { mode, scene, unit, ctx, origin, openedAt }
@@ -6197,9 +6257,7 @@ function __sdpTween(ms, ease, step, done) {
    duration 夜间 小时 0–23、分钟 0–55（步长 5）
    duration 小睡 小时 0–4、分钟 0–55（步长 5；0 小时时最少 5 分，4 小时锁 0 分）
    time     小时 0–23、分钟 0–55（步长 5） */
-function __sdpUnitSpec(mode, scene, unit) {
-    // [v9.44.1] 外部上下文（如补录弹窗）优先决定取值范围
-    if (__sdpCtx && __sdpCtx.spec) return __sdpCtx.spec(mode, scene, unit);
+function __sleepCountdownSpec(mode, scene, unit) {
     if (mode === 'time') {
         return unit === 'h' ? { min: 0, max: 23, step: 1 } : { min: 0, max: 59, step: 5 };
     }
@@ -6212,10 +6270,13 @@ function __sdpUnitSpec(mode, scene, unit) {
     if (h === 0) return { min: 5, max: 59, step: 5 };
     return { min: 0, max: 59, step: 5 };
 }
+function __sdpUnitSpec(mode, scene, unit) {
+    // [v9.44.1] 外部上下文（如补录弹窗）优先决定取值范围
+    if (__sdpCtx && __sdpCtx.spec) return __sdpCtx.spec(mode, scene, unit);
+    return __sleepCountdownSpec(mode, scene, unit);
+}
 
-function __sdpUnitValue(mode, scene, unit) {
-    // [v9.44.1] 外部上下文（如补录弹窗）优先提供当前值
-    if (__sdpCtx && __sdpCtx.value) return __sdpCtx.value(mode, scene, unit);
+function __sleepCountdownValue(mode, scene, unit) {
     if (!sleepCountdownSession) return 0;
     if (mode === 'time') {
         const parts = __sleepClockParts(scene);
@@ -6226,14 +6287,17 @@ function __sdpUnitValue(mode, scene, unit) {
         : (unit === 'h' ? 'nightDurationHoursPart' : 'nightDurationMinutesPart');
     return Math.max(0, parseInt(sleepCountdownSession[key], 10) || 0);
 }
+function __sdpUnitValue(mode, scene, unit) {
+    // [v9.44.1] 外部上下文（如补录弹窗）优先提供当前值
+    if (__sdpCtx && __sdpCtx.value) return __sdpCtx.value(mode, scene, unit);
+    return __sleepCountdownValue(mode, scene, unit);
+}
 
 /* 就地更新两行数字（时间 ⇄ 时长联动后同时刷新），不重建面板 */
-function __sdpPaint(mode, scene) {
-    // [v9.44.1] 外部上下文（如补录弹窗）自行刷新显示
-    if (__sdpCtx && __sdpCtx.paint) return __sdpCtx.paint(mode, scene);
+function __sleepCountdownPaint(mode, scene) {
     if (!sleepCountdownSession) return;
-    const h = __sdpUnitValue(mode, scene, 'h');
-    const m = __sdpUnitValue(mode, scene, 'm');
+    const h = __sleepCountdownValue(mode, scene, 'h');
+    const m = __sleepCountdownValue(mode, scene, 'm');
     const pad2 = (v) => (v < 10 ? '0' + v : String(v));
     const text = (v) => (mode === 'time' ? pad2(v) : String(v));
     const host = document.getElementById('sleepAlarmInfoSection');
@@ -6245,10 +6309,13 @@ function __sdpPaint(mode, scene) {
         if (mEl && mEl.textContent !== text(m)) mEl.textContent = text(m);
     }
 }
+function __sdpPaint(mode, scene) {
+    // [v9.44.1] 外部上下文（如补录弹窗）自行刷新显示
+    if (__sdpCtx && __sdpCtx.paint) return __sdpCtx.paint(mode, scene);
+    __sleepCountdownPaint(mode, scene);
+}
 
-function __sdpWrite(mode, scene, unit, v) {
-    // [v9.44.1] 外部上下文（如补录弹窗）自行把值写回表单字段
-    if (__sdpCtx && __sdpCtx.write) return __sdpCtx.write(mode, scene, unit, v);
+function __sleepCountdownWrite(mode, scene, unit, v) {
     if (!sleepCountdownSession) return;
     if (mode === 'time') {
         const parts = __sleepClockParts(scene);
@@ -6259,8 +6326,8 @@ function __sdpWrite(mode, scene, unit, v) {
         if (scene === 'nap') sleepCountdownSession.napTimeValue = text;
         else sleepCountdownSession.nightTimeValue = text;
         __sleepSyncDurationFromTime(scene);   // 时间 → 时长
-        __sdpPaint('time', scene);
-        __sdpPaint('duration', scene);
+        __sleepCountdownPaint('time', scene);
+        __sleepCountdownPaint('duration', scene);
         return;
     }
     if (scene === 'nap') {
@@ -6272,9 +6339,25 @@ function __sdpWrite(mode, scene, unit, v) {
             + (parseInt(sleepCountdownSession.nightDurationMinutesPart, 10) || 0);
         __sleepSyncTimeFromDuration(scene, total);
     }
-    __sdpPaint('duration', scene);
-    __sdpPaint('time', scene);
+    __sleepCountdownPaint('duration', scene);
+    __sleepCountdownPaint('time', scene);
 }
+function __sdpWrite(mode, scene, unit, v) {
+    // [v9.44.1] 外部上下文（如补录弹窗）自行把值写回表单字段
+    if (__sdpCtx && __sdpCtx.write) return __sdpCtx.write(mode, scene, unit, v);
+    __sleepCountdownWrite(mode, scene, unit, v);
+}
+
+/* 准备入睡弹窗的显式上下文：补齐数字菜单所需接口，写值仍走上面的倒计时默认逻辑 */
+const __SLEEP_COUNTDOWN_WHEEL_CTX = {
+    spec: __sleepCountdownSpec,
+    value: __sleepCountdownValue,
+    write: __sleepCountdownWrite,
+    paint: __sleepCountdownPaint,
+    tapPick(mode, scene, unit) {
+        return { label: unit === 'h' ? '小时' : '分钟' };
+    }
+};
 
 /* 展开：数字就在原位向上“长出”一列（无任何容器感）
    pinned=false：长按唤起，同一根手指继续拖动，松手确认并收列；
@@ -6330,7 +6413,7 @@ function __sdpOpen(mode, scene, unit, digit, pid, startY, pinned, ctx) {
 
     digit.classList.add('picked');
     const box = digit.closest('.sdp-box');
-    if (box) { box.classList.remove('closing'); box.classList.add('open'); }   // 竖线 240ms 拉长到 26px / 浓度 1
+    if (box) { box.classList.remove('closing'); box.classList.add('open'); }   // 槽边 240ms 拉长到 26px / 浓度 1
     __sdpCur = {
         mode: mode, scene: scene, unit: unit, digit: digit, box: box,
         pinned: !!pinned, origin: raw, closing: false,
@@ -6401,7 +6484,7 @@ function __sdpCollapse() {
     __sdpClearIdle();
     cur.closing = true;
     __sdpTap = null;
-    // 竖线 160ms 缩回闭合尺寸（与整列 220ms 收尽同时进行）
+    // 槽边 160ms 缩回闭合尺寸（与整列 220ms 收尽同时进行）
     if (cur.box) cur.box.classList.add('closing');
     if (__sdpLayer) __sdpLayer.classList.remove('sdp-live');
     const w = __sdpWheel;
@@ -6429,7 +6512,7 @@ function __sdpCollapse() {
 
 /* 立即收起（面板重建 / 弹窗关闭）：不做动画，直接复位 */
 function __sdpAbort() {
-    __sdpGridClose();      // [v9.44.1] 宿主关闭时一并关掉点按网格
+    __sdpGridClose();      // [v9.44.1] 宿主关闭时一并关掉数字菜单
     const cur = __sdpCur;
     __sdpClearIdle();
     __sdpCur = null;
@@ -6443,10 +6526,11 @@ function __sdpAbort() {
 }
 
 /* ============================================================
-   [v9.44.1] 点按选择：数字网格就地弹层（MVP）
+   [v9.44.1] 数字菜单：点按数字就地弹层（MVP）
    ------------------------------------------------------------
-   · 只替换「点击」路径：上下文声明 tapPick 后，点数字就地弹层
-   · 长按路径完全不变：仍走上面的就地数字滚轮，松手即确认
+   · 数字选择器两种模式：长按 = 数字滚轮，点按 = 数字菜单
+   · 只替换「数字菜单」路径：上下文声明 tapPick 后，点数字就地弹层
+   · 长按路径完全不变：仍走上面的「数字滚轮」，松手即确认
    · 弹层锚定被点输入框：下方空间不足时向上展开，保持不出屏
    · 模糊只作用于弹层本身；点数字写入并关闭，
      点弹层外 / Esc / Android 返回键均取消，不写入
@@ -6524,8 +6608,8 @@ function __sdpGridOpen(mode, scene, unit, ctx, meta, anchorEl) {
     const isDay = scene === 'bdDateD';
     let spec = effCtx.spec(mode, scene, unit) || { min: 0, max: 0, step: 1 };
     let cur = effCtx.value(mode, scene, unit);
-    if (isMinute) spec = { min: 0, max: 59, step: 1 };
-    if (isHour) spec = { min: 0, max: 23, step: 1 };
+    if (isMinute) spec = { min: 0, max: 59, step: spec.step || 1 };
+    if (isHour) spec = { min: 0, max: 23, step: spec.step || 1 };
     const step = Math.max(1, spec.step || 1);
     const count = Math.max(0, Math.floor((spec.max - spec.min) / step));
     const fmt = (v) => __sdpGridFmt(mode, v);
@@ -6739,7 +6823,7 @@ function __sdpGridOpen(mode, scene, unit, ctx, meta, anchorEl) {
     __sdpGridEl.hidden = false;
     document.body.classList.add('sdp-grid-lock');
 
-    // [v9.44.1] 点按展开同样给槽一个「张开」反馈：与长按滚轮共用 .open 竖线态
+    // [v9.44.1] 点按展开同样给槽一个「张开」反馈：与长按滚轮共用 .open 槽边态
     const gridBox = (anchorEl && anchorEl.closest) ? anchorEl.closest('.sdp-box') : null;
     if (gridBox) { gridBox.classList.remove('closing'); gridBox.classList.add('open'); }
     __sdpGridState = {
@@ -6802,7 +6886,7 @@ function __sdpGridClose() {
     if (!__sdpGridState) return;
     const gridBox = __sdpGridState.box || null;
     __sdpGridState = null;
-    // [v9.44.1] 收起时竖线回到闭合态（短促回落，不改变数字本身）
+    // [v9.44.1] 收起时槽边回到闭合态（短促回落，不改变数字本身）
     if (gridBox) {
         gridBox.classList.remove('open');
         gridBox.classList.add('closing');
@@ -6822,7 +6906,7 @@ function __sdpGridClose() {
     }, 100);
 }
 
-// [v9.44.1] Android 返回键：优先关闭点按网格 / 轻点展开的滚轮，返回 '1' 表示已消费
+// [v9.44.1] Android 返回键：优先关闭数字菜单 / 数字滚轮，返回 '1' 表示已消费
 window.__tbBackInterceptor = function () {
     if (__sdpGridState) { __sdpGridClose(); return '1'; }
     if (__sdpCur && __sdpCur.pinned) { __sdpCancel(); return '1'; }
@@ -6833,30 +6917,51 @@ window.__tbBackInterceptor = function () {
    手指遮挡当前值时，靠上下相邻值（±1）实时可见来判断位置；
    选中行加粗高亮，松手后原数字立即原位淡回。 */
 
-/* 绑定：小时/分钟各自独立长按；同一次触摸内完成全部动作 */
+/* 点按 / 长按的统一判定：上下文具备 spec + write 就允许数字菜单；
+   未声明 tapPick 时用单位默认标题，不再让各场景各写一份触发条件。 */
+function __sdpTapPickFor(effCtx, mode, scene, unit) {
+    if (!effCtx || typeof effCtx.spec !== 'function' || typeof effCtx.write !== 'function') return null;
+    if (typeof effCtx.tapPick === 'function') return effCtx.tapPick(mode, scene, unit) || null;
+    return { label: unit === 'h' ? '小时' : '分钟' };
+}
+
+/* 绑定：小时/分钟各自独立长按；同一次触摸内完成全部动作
+   触发口径（全站唯一）：
+   · 长按 ≥ __SDP_LONG_PRESS 且位移 ≤ 死区 → 数字滚轮
+   · 点按 < __SDP_LONG_PRESS 且位移 ≤ 死区 → 数字菜单
+   · 位移 > 死区 → 取消本次触发（不误判成长按/点按）
+   用 pointerup 的事件时间戳判断按住时长，主线程繁忙导致计时器延迟时也不会把长按算成点按。 */
 function __sdpBindDigits(root, ctx) {
     if (!root || !root.querySelectorAll) return;
     root.querySelectorAll('.sdp-num').forEach((el) => {
-        if (el.dataset.sdpBound === '1') return;
-        el.dataset.sdpBound = '1';
-
         const field = el.closest('.sdp-field');
         const scene = field && field.dataset.sdpScene;
         const mode = (field && field.dataset.sdpMode) || 'duration';
         const unit = el.dataset.sdpUnit;
         if (!scene || (unit !== 'h' && unit !== 'm')) return;
 
-        let timer = 0, sx = 0, sy = 0, ly = 0, pid = null, live = false;
+        // 同一节点只绑定一次；后续传入的新上下文只更新引用，避免重复监听导致二次触发
+        if (el.dataset.sdpBound === '1') {
+            if (ctx) el.__sdpWheelCtx = ctx;
+            return;
+        }
+        el.dataset.sdpBound = '1';
+        el.__sdpWheelCtx = ctx || null;
+
+        let timer = 0, sx = 0, sy = 0, ly = 0, pid = null, live = false, moved = false, pressAt = 0;
 
         const clearPress = () => {
             if (timer) { clearTimeout(timer); timer = 0; }
             el.classList.remove('pressing');
         };
+        const hostCtx = () => el.__sdpWheelCtx || null;
 
         el.addEventListener('pointerdown', (e) => {
             if (e.button !== undefined && e.button !== 0) return;
             __sdpAudio.init();                  // 用户手势内解锁音频
-            sx = e.clientX; sy = e.clientY; ly = e.clientY; pid = e.pointerId; live = false;
+            sx = e.clientX; sy = e.clientY; ly = e.clientY; pid = e.pointerId;
+            live = false; moved = false;
+            pressAt = e.timeStamp || performance.now();
             el.classList.remove('pressing');
             void el.offsetWidth;                // 重启动进度线
             el.classList.add('pressing');
@@ -6868,7 +6973,7 @@ function __sdpBindDigits(root, ctx) {
                 el.classList.remove('pressing');
                 live = true;                    // 关键：同一根手指继续用，不抬手
                 // 以长按成立时的实际位置为拖动起点，避免死区内的小位移造成起手跳一下
-                __sdpOpen(mode, scene, unit, el, pid, ly, false, ctx);
+                __sdpOpen(mode, scene, unit, el, pid, ly, false, hostCtx());
             }, __SDP_LONG_PRESS);
         });
 
@@ -6876,7 +6981,10 @@ function __sdpBindDigits(root, ctx) {
             if (e.pointerId !== pid) return;
             ly = e.clientY;
             if (!live) {
-                if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) clearPress();
+                if (!moved && Math.hypot(e.clientX - sx, e.clientY - sy) > __SDP_MOVE_SLOP) {
+                    moved = true;
+                    clearPress();       // 滑动取消长按，松手后也不触发点按
+                }
                 return;
             }
             if (__sdpWheel) __sdpWheel.moveDrag(pid, e.clientY);
@@ -6884,22 +6992,24 @@ function __sdpBindDigits(root, ctx) {
 
         const release = (e, cancelled) => {
             if (e && e.pointerId !== pid) return;
+            const endAt = (e && e.timeStamp) || performance.now();
+            const held = endAt - pressAt;
+            const withinSlop = (!e || Math.hypot(e.clientX - sx, e.clientY - sy) <= __SDP_MOVE_SLOP);
+
             if (!live) {
-                // 短按（未满 420ms 且未移出 8px）→ 轻点唤起并保持展开
-                const isTap = !cancelled && !!timer && (!e || Math.hypot(e.clientX - sx, e.clientY - sy) <= 8);
-                if (timer) clearPress();
+                clearPress();
                 const tapPid = pid;
                 pid = null;
-                if (isTap) {
-                    // [v9.44.1] 点击路径：上下文声明 tapPick 时弹数字网格；
-                    // 未声明（睡眠、提醒、导出、年份等）仍保持原来的轻点展开滚轮
-                    const effCtx = ctx || __sdpBaseCtx;
-                    const pick = (effCtx && typeof effCtx.tapPick === 'function')
-                        ? effCtx.tapPick(mode, scene, unit)
-                        : null;
-                    if (pick) __sdpGridOpen(mode, scene, unit, effCtx, pick, el);
-                    else __sdpOpen(mode, scene, unit, el, tapPid, sy, true, ctx);
+                if (cancelled || moved || !withinSlop) return;
+                const effCtx = hostCtx() || __sdpBaseCtx;
+                if (held >= __SDP_LONG_PRESS) {
+                    // 计时器被主线程延迟：按住时长已够，仍按数字滚轮处理（已松手，钉住展开）
+                    __sdpOpen(mode, scene, unit, el, tapPid, sy, true, hostCtx());
+                    return;
                 }
+                const pick = __sdpTapPickFor(effCtx, mode, scene, unit);
+                if (pick) __sdpGridOpen(mode, scene, unit, effCtx, pick, el);
+                else __sdpOpen(mode, scene, unit, el, tapPid, sy, true, hostCtx());
                 return;
             }
             live = false;
@@ -6910,8 +7020,18 @@ function __sdpBindDigits(root, ctx) {
         el.addEventListener('pointerup', (e) => release(e, false));
         el.addEventListener('pointercancel', (e) => release(e, true));
         el.addEventListener('lostpointercapture', (e) => {
-            if (live) release(e); else if (timer) clearPress();
+            if (pid !== null && e.pointerId !== pid) return;
+            if (live) release(e, false);
+            else if (timer) clearPress();
         });
+
+        // 数值槽自行处理轻点：阻止父级 onclick / 默认点击行为吞掉本次操作
+        el.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+        });
+        // 长按数字时禁止系统文本选择菜单，避免打断数字滚轮
+        el.addEventListener('contextmenu', (e) => e.preventDefault());
 
         // 键盘兜底：方向键逐格（上=减小），与上滑方向一致
         el.addEventListener('keydown', (e) => {
@@ -6919,7 +7039,7 @@ function __sdpBindDigits(root, ctx) {
             e.preventDefault();
             // [dt-wheel] 键盘路径同样使用本宿主的上下文
             const prevCtx = __sdpCtx;
-            __sdpCtx = ctx || __sdpBaseCtx;
+            __sdpCtx = hostCtx() || __sdpBaseCtx;
             const spec = __sdpUnitSpec(mode, scene, unit);
             const count = Math.max(0, Math.floor((spec.max - spec.min) / spec.step));
             const curV = __sdpUnitValue(mode, scene, unit);
@@ -7047,7 +7167,13 @@ const __DTW_CTX = {
         if (cfg.kind === 'time') __dtwWrite(inp, unit === 'h' ? 'h' : 'mi', v);
         else __dtwWrite(inp, cfg.part, v);
     },
-    paint() { /* 写入时已就地刷新 */ }
+    paint() { /* 写入时已就地刷新 */ },
+    // [v9.45.x] 点按入口：数字菜单；按 dt-wheel 的年 / 月 / 日 / 时 / 分命名
+    tapPick(mode, scene, unit) {
+        const cfg = __DTW_SCENES[scene];
+        if (!cfg || cfg.kind === 'time') return { label: unit === 'h' ? '小时' : '分钟' };
+        return { label: cfg.part === 'y' ? '年' : (cfg.part === 'm' ? '月' : '日') };
+    }
 };
 
 function __dtwFieldEl(id, part, ariaLabel, unitText) {

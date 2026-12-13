@@ -20,6 +20,9 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- [v9.45.0] 应用内闹钟：响铃前台服务 + 锁屏全屏界面 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <!-- 震动反馈权限 -->
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -60,6 +63,7 @@
         android:name=".TimeBankApplication"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="false"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="时间银行"
@@ -91,6 +95,24 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="specialUse"/>
+
+        <!-- [v9.45.0] 应用内闹钟响铃服务：自己播铃声，通知静音只做展示 -->
+        <service
+            android:name=".AlarmRingService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- [v9.45.0] 应用内闹钟全屏界面：锁屏可见、点亮屏幕；放在应用任务栈顶部，
+             避免亮屏时被系统按「独立任务」清掉导致响铃界面消失 -->
+        <activity
+            android:name=".AlarmRingActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:theme="@style/Theme.TimeBank.AlarmRing"
+            android:turnScreenOn="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
 
         <!-- [v7.36.2] 应用保活服务 -->
         <service

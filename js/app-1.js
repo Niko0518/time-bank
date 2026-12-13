@@ -12,7 +12,7 @@
 // [v9.3.1] 架构重构：悬浮窗定时器状态以原生 Service 为唯一事实来源。修复 30+ 分钟后"任务消失/计时被吞"根因
 // [v9.3.2] Bug 1 修复：stopTask/cancelTask 静默期追踪 + __onFloatingTimerAction 恢复逻辑改为"云端权威源"（修复 v9.3.1 的"任务复活"回归）
 // [v9.3.3 final] 原生层云端同步保活：CloudSyncScheduler（WorkManager 周期任务） + __onNativeCloudDelta + visibilitychange always-reconcile + JS 心跳失败上报
-const APP_VERSION = 'v9.44.0';
+const APP_VERSION = 'v9.45.0';
 
 // [v9.3.3 final] App 启动时间戳（用于"初始化中"状态窗口判定）
 // 注：声明为 const 而非 let，避免被覆盖
@@ -119,7 +119,7 @@ function logEvent() {}
 
 // [v5.6.0] Toast 通知函数
 // [v6.0.0] 支持全局通透模式
-function showToast(message, duration = 2000) {
+function showToast(message, duration = 2000, opts = {}) {
     // [v9.12.1] 防御性处理：防止对象被直接显示为 [object Object]
     if (message !== null && typeof message === 'object') {
         console.warn('[showToast] 收到对象类型消息，已序列化。调用栈:', new Error().stack);
@@ -149,6 +149,13 @@ function showToast(message, duration = 2000) {
     const toast = document.createElement('div');
     toast.id = 'toastNotification';
     toast.textContent = message;
+    // [v9.45.0] 第二行小字（时限超时提示：不计习惯、连胜与周期额度）
+    if (opts && opts.sub) {
+        const subEl = document.createElement('div');
+        subEl.className = 'toast-sub';
+        subEl.textContent = String(opts.sub);
+        toast.appendChild(subEl);
+    }
     
     if (isGlassMode) {
         toast.style.cssText = `
@@ -165,7 +172,7 @@ function showToast(message, duration = 2000) {
             padding: 12px 24px;
             border-radius: 24px;
             font-size: 0.9rem;
-            z-index: 10000;
+            z-index: 100000;
             opacity: 0;
             transition: opacity 0.3s ease;
             max-width: 80%;
@@ -185,7 +192,7 @@ function showToast(message, duration = 2000) {
             padding: 12px 24px;
             border-radius: 24px;
             font-size: 0.9rem;
-            z-index: 10000;
+            z-index: 100000;
             opacity: 0;
             transition: opacity 0.3s ease;
             max-width: 80%;
@@ -2464,6 +2471,8 @@ function computeHabitStreakFromTransactions(task) {
             periods.set(periodKey, { count: 0, firstTxDate: txDate, isQualified: false });
         }
         const pd = periods.get(periodKey);
+        // [v9.45.0] 超时完成：周期保留（未达标 → 连胜归零），但不计完成次数
+        if (tx.onTime === false) continue;
         // [v9.37.2] 达标才计入：优先用交易上的 targetMet 标记，历史数据回退到「实际时长 ≥ 目标时长」
         if (needTargetMet) {
             let met;
@@ -2819,7 +2828,12 @@ function __normalizeTxDoc(doc) {
         durationSource: doc.durationSource,
         taskType: doc.taskType,
         quantitySeconds: doc.quantitySeconds,
-        balanceAfter: doc.balanceAfter
+        balanceAfter: doc.balanceAfter,
+        // [v9.45.0] 时限字段（老记录顶层同样兜底）
+        onTime: doc.onTime,
+        deadlineSnapshot: doc.deadlineSnapshot,
+        paidBase: doc.paidBase,
+        paidHabit: doc.paidHabit
     };
 
     // [v9.38.1] 已移除逐项补齐循环：语义字段已持久化，data 与顶层内容一致
@@ -2844,6 +2858,12 @@ function __normalizeTxDoc(doc) {
             tx.napData.endTime = Number(tx.napData.endTime);
         }
     }
+    // [v9.45.0] 时限字段归一化：老记录没有这些字段 → onTime=null（不进统计分母、不显示徽标、
+    // 行为与升级前完全一致）。只做读取侧默认值，不写回云端、不改变原记录。
+    if (tx.onTime === undefined) tx.onTime = null;
+    if (tx.deadlineSnapshot === undefined) tx.deadlineSnapshot = null;
+    if (tx.paidBase === undefined) tx.paidBase = null;
+    if (tx.paidHabit === undefined) tx.paidHabit = null;
     // [v7.16.0] 向后兼容：将旧 napData 记录规范化为 sleepData 格式
     if (tx.napData && !tx.sleepData) {
         tx.sleepData = {

@@ -1442,6 +1442,34 @@ function parseTransactionDescription(transaction) {
     isTarget = desc.includes('达标奖励');
     hasHabitBonus = desc.includes('含习惯奖励');
 
+    // [v9.45.0] 时限「超时」记录统一展示：与其它倍率一致，详情为「基础时间 ×外层倍率 ×0.5」，不输出任何中文说明。
+    // 口径：超时实发 = paidBase（基础 × 外层倍率 × 0.5，向下取整），右侧金额仍是 transaction.amount；
+    // 反推基础时间 = paidBase ÷ 0.5 ÷ 外层倍率，保证「详情公式算出来 = 右侧到账」。
+    if (transaction && transaction.onTime === false) {
+        const lateRatio = (typeof LATE_BASE_RATIO === 'number' && LATE_BASE_RATIO > 0) ? LATE_BASE_RATIO : 0.5;
+        const outerMult = (transaction.balanceAdjust && typeof transaction.balanceAdjust.multiplier === 'number' && transaction.balanceAdjust.multiplier > 0)
+            ? transaction.balanceAdjust.multiplier : 1;
+        const paidRaw = Number(transaction.paidBase);
+        const paidSeconds = Math.max(0, Math.round((Number.isFinite(paidRaw) && paidRaw > 0) ? paidRaw : (Number(transaction.amount) || 0)));
+        const baseSeconds = Math.max(0, Math.round(paidSeconds / lateRatio / outerMult));
+        let lateTitle = transaction.taskName ? String(transaction.taskName) : '';
+        if (!lateTitle) {
+            const tm = desc.match(/^(?:完成任务|完成习惯|任务未达标|补录)[:：]\s*(.+?)(?:\s*[（(]|$)/);
+            lateTitle = tm ? tm[1].trim() : (desc || '记录');
+        }
+        const lateBaseItems = [normalizeTimedDurationText(formatTime(baseSeconds))];
+        if (outerMult !== 1) lateBaseItems.push(coloredMultiplier(String(outerMult), transType || 'earn'));
+        return {
+            title: appendDeviceSuffixIfMissing(transaction, lateTitle),
+            detail: renderFormulaDetail(lateBaseItems, [], String(lateRatio), transType || 'earn'),
+            icon: '',
+            warning,
+            isBackdate,
+            isTarget: false,
+            hasHabitBonus: false
+        };
+    }
+
     // [v7.9.10] 辅助函数：从原始标题中清理所有时间/倍率/均衡信息
     function cleanBackdateTitle(rawTitle) {
         if (!rawTitle) return '';
@@ -6618,8 +6646,15 @@ function computeKpiMetrics(transactions) {
     const avgDailyRecords = uniqueDays > 0 ? totalRecords / uniqueDays : 0;
 
     let totalEarned = 0, totalSpent = 0, totalNet = 0;
+    // [v9.45.0] 时限统计：按时率分母只含 onTime=true/false；超时损失 = 被扣掉的那一半（≈ paidBase）
+    let onTimeCount = 0, lateCount = 0, lateLossSeconds = 0;
     const dayMap = new Map();
     transactions.forEach(t => {
+        if (t && t.onTime === true) onTimeCount++;
+        else if (t && t.onTime === false) {
+            lateCount++;
+            lateLossSeconds += Math.max(0, Number(t.paidBase) || 0);
+        }
         // [v9.19.0-fix] t.amount 始终是正数秒数；earn/spend 通过 t.type 区分
         const isEarn = t.type ? t.type === 'earn' : t.amount > 0;
         const amount = Math.abs(t.amount);
@@ -6668,7 +6703,9 @@ function computeKpiMetrics(transactions) {
         avgDailyEarned, avgDailySpent, avgDailyNet,
         maxDailyEarned, maxDailySpent,
         maxEarnedDate, maxSpentDate,
-        maxAbsNet, maxAbsNetSigned, maxAbsNetDate
+        maxAbsNet, maxAbsNetSigned, maxAbsNetDate,
+        // [v9.45.0] 时限
+        onTimeCount, lateCount, lateLossSeconds
     };
 }
 
@@ -6815,6 +6852,11 @@ function renderKpiCards(transactions, _data, _pieIndex = 0, forceRender = false)
     const netSignPositive = (chg) => chg ? (chg.sign === '↑' ? 'up' : 'down') : '';
     // [v9.39.1] 格子弹窗的上下文（统计周期 + 记录数），供 initKpiCellTooltips 读取
     const periodLabel = period === '7d' ? '近 7 天' : (period === '30d' ? '近 30 天' : '全部时间');
+    // [v9.45.0] 按时率 = 按时 /（按时 + 超时）；无判定记录显示 -
+    const __deadlineTotal = current.onTimeCount + current.lateCount;
+    const __onTimeRateText = __deadlineTotal > 0
+        ? (Math.round(current.onTimeCount / __deadlineTotal * 100) + '%')
+        : '-';
     const html = `
         <div class="kpi-table-grid" data-period-label="${periodLabel}" data-record-count="${transactions.length}">
             <!-- 第1行：总获得组 -->
@@ -6836,6 +6878,11 @@ function renderKpiCards(transactions, _data, _pieIndex = 0, forceRender = false)
             ${cell('活跃天数', `<div class="kpi-cell-value">${current.uniqueDays}天</div>`, activeChg ? `<span class="kpi-cell-delta ${activeChg.positive ? 'up' : 'down'}">${activeChg.text}</span>` : '', true)}
             ${cell('总记录数', `<div class="kpi-cell-value">${current.totalRecords}条</div>`, deltaHtml(totalRecordsChg, true), true)}
             ${cell('日均记录', `<div class="kpi-cell-value">${current.avgDailyRecords.toFixed(1)}条</div>`, deltaHtml(avgRecordsChg, true), true)}
+
+            <!-- 第5行：时限（[v9.45.0]） -->
+            ${cell('按时率', `<div class="kpi-cell-value">${__onTimeRateText}</div>`, '', false)}
+            ${cell('超时次数', `<div class="kpi-cell-value">${current.lateCount}次</div>`, '', false)}
+            ${cell('超时损失', timeCell(-current.lateLossSeconds), '', false)}
         </div>
     `;
     container.innerHTML = html;
@@ -9994,8 +10041,10 @@ let sleepSettings = {
     napAlarmEnabled: true,           // [v7.8.1] 闹钟开关（小睡时使用）
     napVibrateEnabled: true,         // [v7.8.1] 振动开关
     nightAlarmMode: 'wakeTime',      // [v7.33.8] 夜间闹钟模式: 'none'关闭 / 'duration'按目标时长 / 'wakeTime'按计划起床时间
-    sleepAlarmEnabled: true,         // [v7.19.0] 入睡倒计时闹钟总开关（默认开启）
-    autoSyncSystemAlarm: true,       // [v7.19.0] 默认自动同步到系统时钟闹钟（若设备支持）
+    // [v9.45.0] 闹钟三选一（互斥唯一入口）：'inapp' 应用内响铃 / 'system' 系统时钟闹钟 / 'off' 不启用
+    alarmMode: 'inapp',
+    sleepAlarmEnabled: true,         // 兼容旧字段：由 alarmMode 派生（!== 'off'）
+    autoSyncSystemAlarm: false,      // 兼容旧字段：由 alarmMode 派生（=== 'system'）
     // [v9.41.0] 实际睡眠数据：接收外部设备实测的入睡/醒来时刻。默认关闭 → 关闭时睡眠卡片与弹窗完全保持原状
     preciseSleepEnabled: false,
     // [v9.41.0] 睡眠「奖励依据」：同一夜同时有 记录睡眠 与 实际睡眠 时，按哪一条结算奖惩与统计。

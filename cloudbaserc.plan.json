@@ -1,0 +1,16 @@
+{
+  "$schema": "https://static.cloudbase.net/cli/cloudbaserc.schema.json",
+  "envId": "ai-inspire-plan-d4fdmr8p7a0baca4",
+  "functionRoot": "cloudbase-functions",
+  "functions": [
+    {
+      "name": "generateTaskImage",
+      "runtime": "Nodejs18.15",
+      "handler": "index.main",
+      "timeout": 120,
+      "memorySize": 512,
+      "installDependency": true,
+      "description": "TimeBank 生图桥 hy-image-v3.5-preview（A2，已部署；TB_IMAGE_BRIDGE_SECRET 部署时注入）"
+    }
+  ]
+}

@@ -43,7 +43,12 @@ const SEMANTIC_TX_FIELDS = [
     'durationSource',  // timer | user | auto | null
     'taskType',        // user | system
     'quantitySeconds', // 不含倍率的原始量（秒）
-    'balanceAfter'     // 该笔入账后的余额（秒）
+    'balanceAfter',    // 该笔入账后的余额（秒）
+    // [v9.45.0] 时限字段：与 data 快照同步提到顶层
+    'onTime',          // true 按时 / false 超时 / null 未判定
+    'deadlineSnapshot',// 时限快照 YYYY-MM-DDTHH:mm:00
+    'paidBase',        // 实发基础（超时 = 基础 × 0.5，向下取整）
+    'paidHabit'        // 实发习惯奖励（超时 = 0）
 ];
 
 // [v9.42.x-sync] sleepSettingsShared 字段合并白名单（与 app-sleep.js saveSleepSettings 的 cloudSettings 一致）

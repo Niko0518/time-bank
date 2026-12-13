@@ -313,6 +313,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        // [v9.45.0] 退出应用 / Activity 销毁：把应用内闹钟的响铃一并停掉，避免"关掉应用还在响"
+        try { AlarmRingService.stopAll(this); } catch (Exception ignored) { }
         // [v7.18.3] 注销悬浮窗事件接收器
         if (floatingTimerReceiver != null) {
             unregisterReceiver(floatingTimerReceiver);
@@ -574,7 +576,22 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
-        if (myWebView.canGoBack()) {
+        if (myWebView == null) {
+            super.onBackPressed();
+            return;
+        }
+        // [v9.44.1] 返回键先询问前端：点按数字网格 / 轻点展开的滚轮打开时由 JS 消费，
+        // 其它情况保持原有 WebView 回退 / 退出行为。
+        myWebView.evaluateJavascript(
+            "(window.__tbBackInterceptor && window.__tbBackInterceptor()) ? '1' : '0'",
+            value -> {
+                boolean handled = "\"1\"".equals(value) || "1".equals(value);
+                if (!handled) performDefaultBack();
+            });
+    }
+
+    private void performDefaultBack() {
+        if (myWebView != null && myWebView.canGoBack()) {
             myWebView.goBack();
         } else {
             super.onBackPressed();
